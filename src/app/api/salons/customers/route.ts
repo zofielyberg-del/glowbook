@@ -24,7 +24,7 @@ export async function GET(req: Request) {
         const [salon, dbCustomers, appointments] = await Promise.all([
             prisma.salon.findUnique({
                 where: { id: salonId },
-                select: { availability: true },
+                select: { availability: true, prepay_no_show_threshold: true },
             }),
             prisma.salonCustomer.findMany({
                 where: { salon_id: salonId },
@@ -44,6 +44,8 @@ export async function GET(req: Request) {
                 },
             }),
         ]);
+
+        const prepayThreshold = salon?.prepay_no_show_threshold ?? 2;
 
         // Combine relational hidden markers with any legacy availability JSON hidden markers
         const hiddenEmails = new Set<string>();
@@ -90,6 +92,9 @@ export async function GET(req: Request) {
                 lastVisit: '-',
                 totalBookings: 0,
                 totalCancellations: 0,
+                totalNoShows: 0,
+                totalCompleted: 0,
+                requiresPrepayment: false,
                 status: 'Aktiv',
             };
         }
@@ -129,6 +134,9 @@ export async function GET(req: Request) {
                     lastVisit: visitDate,
                     totalBookings: 0,
                     totalCancellations: 0,
+                    totalNoShows: 0,
+                    totalCompleted: 0,
+                    requiresPrepayment: false,
                     status: 'Aktiv',
                 };
             } else if (customerMap[key].lastVisit === '-' && visitDate !== '-') {
@@ -137,9 +145,17 @@ export async function GET(req: Request) {
 
             if (apt.status === 'cancelled') {
                 customerMap[key].totalCancellations += 1;
+            } else if (apt.status === 'no_show') {
+                customerMap[key].totalNoShows += 1;
             } else {
                 customerMap[key].totalBookings += 1;
+                if (apt.status === 'completed') {
+                    customerMap[key].totalCompleted += 1;
+                }
             }
+
+            customerMap[key].requiresPrepayment =
+                prepayThreshold > 0 && customerMap[key].totalNoShows >= prepayThreshold;
         }
 
         // 3. Merge any legacy manual_customers not yet migrated

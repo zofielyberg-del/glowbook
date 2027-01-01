@@ -1133,3 +1133,72 @@ export const sendProductOrderConfirmationEmail = async ({
     });
 };
 
+export const sendCustomerNoShowEmail = async (
+    email: string,
+    customerName: string,
+    salonName: string,
+    serviceName: string,
+    date: string,
+    time: string,
+    chargedAmount?: number,
+    currency: string = 'SEK'
+) => {
+    const firstName = customerName ? customerName.split(' ')[0] : 'Kund';
+    const chargeBlock =
+        chargedAmount && chargedAmount > 0
+            ? `
+        <div style="background-color: #FDF7EC; border: 1px solid #E8D5B0; border-radius: 14px; padding: 20px; margin: 24px 0;">
+            <p style="margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #8C6D32; font-weight: 700;">
+                Debiterad No-Show-avgift (Kortgaranti)
+            </p>
+            <p style="margin: 8px 0 0 0; font-size: 24px; font-weight: 700; color: #111112;">
+                ${chargedAmount} ${currency}
+            </p>
+            <p style="margin: 8px 0 0 0; font-size: 13px; color: #555550; line-height: 1.6;">
+                Enligt salongens avboknings- och no-show-villkor som godkändes vid bokning har avgiften dragits automatiskt från ditt registrerade kort via Stripe.
+            </p>
+        </div>`
+            : `
+        <div style="background-color: #F4F4F0; border: 1px solid #E4E4DD; border-radius: 14px; padding: 20px; margin: 24px 0;">
+            <p style="margin: 0; font-size: 13px; color: #444440; line-height: 1.6;">
+                Din bokning har registrerats som uteblivet besök. Observera att upprepade uteblivna besök kan medföra krav på förskottsbetalning vid framtida bokningar.
+            </p>
+        </div>`;
+
+    const htmlContent = `
+        <div style="text-align: center; margin-bottom: 24px;">
+            <p style="font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #C2A26A; font-weight: 700; margin: 0 0 8px 0;">
+                Uteblivet besök registrerat
+            </p>
+            <h1 style="font-family: 'Playfair Display', Georgia, serif; font-size: 26px; font-weight: 500; color: #111112; margin: 0;">
+                Hej ${firstName},
+            </h1>
+        </div>
+
+        <p style="font-size: 15px; line-height: 1.7; color: #333330; margin: 0 0 20px 0;">
+            <strong>${salonName}</strong> har markerat din bokade tid nedan som uteblivet besök (No-Show):
+        </p>
+
+        <div style="background-color: #FFFFFF; border: 1px solid #EAEAE4; border-radius: 14px; padding: 20px; margin: 16px 0;">
+            <p style="margin: 0; font-size: 16px; font-weight: 700; color: #111112;">${serviceName}</p>
+            <p style="margin: 6px 0 0 0; font-size: 14px; color: #555550;">${date} kl. ${time}</p>
+            <p style="margin: 4px 0 0 0; font-size: 13px; color: #888884;">Salong: ${salonName}</p>
+        </div>
+
+        ${chargeBlock}
+
+        <p style="font-size: 13px; color: #777772; line-height: 1.6; margin-top: 24px;">
+            Om du har frågor eller anser att detta är ett misstag, vänligen kontakta ${salonName} direkt.
+        </p>
+    `;
+
+    return await sendWithFallback({
+        fromName: salonName ? `${salonName} via Glowbook` : 'Glowbook',
+        to: email,
+        subject: chargedAmount && chargedAmount > 0
+            ? `Kvitto: No-Show-avgift (${chargedAmount} ${currency}) - ${salonName}`
+            : `Uteblivet besök registrerat - ${salonName}`,
+        html: getHtmlWrapper(htmlContent),
+    });
+};
+

@@ -147,6 +147,18 @@ export async function POST(req: Request) {
                 availability: finalAvailability,
                 duration: salonInfo.duration !== undefined ? parseInt(String(salonInfo.duration), 10) : existing?.duration,
                 cancellation_window_hours: Number.isNaN(parsedCancelWindow) ? 24 : parsedCancelWindow,
+                card_guarantee_enabled:
+                    salonInfo.card_guarantee_enabled !== undefined
+                        ? Boolean(salonInfo.card_guarantee_enabled)
+                        : (existing ? Boolean(existing.card_guarantee_enabled) : false),
+                no_show_fee_percent:
+                    salonInfo.no_show_fee_percent !== undefined && !Number.isNaN(parseInt(String(salonInfo.no_show_fee_percent), 10))
+                        ? Math.min(100, Math.max(0, parseInt(String(salonInfo.no_show_fee_percent), 10)))
+                        : (existing?.no_show_fee_percent ?? 100),
+                prepay_no_show_threshold:
+                    salonInfo.prepay_no_show_threshold !== undefined && !Number.isNaN(parseInt(String(salonInfo.prepay_no_show_threshold), 10))
+                        ? Math.min(10, Math.max(0, parseInt(String(salonInfo.prepay_no_show_threshold), 10)))
+                        : (existing?.prepay_no_show_threshold ?? 2),
                 // Only admins can approve verification status & verified categories
                 is_verified: isAdminCaller && salonInfo.isVerified !== undefined
                     ? Boolean(salonInfo.isVerified)

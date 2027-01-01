@@ -129,6 +129,9 @@ function SettingsContent() {
         stripeConnected: false,
         subscription_status: 'none' as string,
         cancellation_window_hours: 24,
+        card_guarantee_enabled: false,
+        no_show_fee_percent: 100,
+        prepay_no_show_threshold: 2,
         disclaimer: '',
         instagram_url: '',
         facebook_url: '',
@@ -150,6 +153,8 @@ function SettingsContent() {
     const [customRewards, setCustomRewards] = useState<RewardTier[]>(REWARD_TIERS);
     const [isSavingRewards, setIsSavingRewards] = useState(false);
     const [rewardsSaveSuccess, setRewardsSaveSuccess] = useState(false);
+    const [isSavingShield, setIsSavingShield] = useState(false);
+    const [shieldSaveSuccess, setShieldSaveSuccess] = useState(false);
     const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
     const [isSubmittingVerification, setIsSubmittingVerification] = useState(false);
     const [isAddPractitionerModalOpen, setIsAddPractitionerModalOpen] = useState(false);
@@ -253,7 +258,10 @@ function SettingsContent() {
                         preparation: parsedTemplates.preparation || ''
                     },
                     is_rewards_enabled: Boolean(salon.is_rewards_enabled),
-                    custom_rewards: salon.custom_rewards || salon.customRewards || null
+                    custom_rewards: salon.custom_rewards || salon.customRewards || null,
+                    card_guarantee_enabled: Boolean(salon.card_guarantee_enabled),
+                    no_show_fee_percent: salon.no_show_fee_percent ?? 100,
+                    prepay_no_show_threshold: salon.prepay_no_show_threshold ?? 2
                 };
             };
 
@@ -2717,6 +2725,171 @@ function SettingsContent() {
                                                 </div>
                                             </div>
                                         )}
+                                    </div>
+                                </section>
+
+                                {/* Glowbook Shield: Kortgaranti & No-Show-skydd */}
+                                <section className="bg-card border border-[#C2A26A]/30 rounded-[32px] p-8 space-y-6 shadow-sm">
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
+                                        <div className="flex items-start gap-3.5">
+                                            <div className="w-11 h-11 rounded-2xl bg-[#C2A26A]/15 text-[#C2A26A] border border-[#C2A26A]/30 flex items-center justify-center shrink-0">
+                                                <Shield size={22} />
+                                            </div>
+                                            <div>
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h3 className="text-lg font-heading font-bold text-foreground">Glowbook Shield</h3>
+                                                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-[#C2A26A]/15 text-[#C2A26A] border border-[#C2A26A]/30">
+                                                        Kortgaranti & Riskskydd
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-foreground/70 mt-1 max-w-xl">
+                                                    Kräv 0 kr kortgaranti via Stripe även när kunder väljer &quot;Betala på plats&quot;, och kräv automatiskt förskottsbetalning för kunder med upprepade no-shows.
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            disabled={!salonData.stripeConnected}
+                                            onClick={() =>
+                                                setSalonData(prev => ({
+                                                    ...prev,
+                                                    card_guarantee_enabled: !prev.card_guarantee_enabled,
+                                                }))
+                                            }
+                                            className={clsx(
+                                                "px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all border shrink-0",
+                                                !salonData.stripeConnected
+                                                    ? "bg-foreground/5 text-foreground/30 border-border cursor-not-allowed"
+                                                    : salonData.card_guarantee_enabled
+                                                        ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25 cursor-pointer"
+                                                        : "bg-foreground/5 text-foreground/70 border-border hover:border-[#C2A26A]/50 cursor-pointer"
+                                            )}
+                                        >
+                                            {!salonData.stripeConnected
+                                                ? 'Kräver Stripe'
+                                                : salonData.card_guarantee_enabled
+                                                    ? 'Kortgaranti aktiv'
+                                                    : 'Aktivera kortgaranti'}
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div className="space-y-3">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-foreground/70 block">
+                                                No-Show-avgift vid uteblivet besök
+                                            </label>
+                                            <div className="grid grid-cols-3 gap-2.5">
+                                                {[50, 75, 100].map(pct => (
+                                                    <button
+                                                        key={pct}
+                                                        type="button"
+                                                        onClick={() => setSalonData(prev => ({ ...prev, no_show_fee_percent: pct }))}
+                                                        className={clsx(
+                                                            "py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer",
+                                                            (salonData.no_show_fee_percent ?? 100) === pct
+                                                                ? "border-[#C2A26A] bg-[#C2A26A]/15 text-[#DFCA9B]"
+                                                                : "border-border bg-background/40 text-foreground/70 hover:border-foreground/30"
+                                                        )}
+                                                    >
+                                                        {pct} %
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <p className="text-[11px] text-foreground/55">
+                                                Andel av behandlingspriset som debiteras med ett klick när en kund inte dyker upp.
+                                            </p>
+                                        </div>
+
+                                        <div className="space-y-3">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-foreground/70 block">
+                                                Automatiskt förskottskrav efter antal No-Shows
+                                            </label>
+                                            <div className="grid grid-cols-4 gap-2">
+                                                {[
+                                                    { value: 1, label: '1 st' },
+                                                    { value: 2, label: '2 st' },
+                                                    { value: 3, label: '3 st' },
+                                                    { value: 0, label: 'Av' },
+                                                ].map(opt => (
+                                                    <button
+                                                        key={opt.value}
+                                                        type="button"
+                                                        onClick={() => setSalonData(prev => ({ ...prev, prepay_no_show_threshold: opt.value }))}
+                                                        className={clsx(
+                                                            "py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer",
+                                                            (salonData.prepay_no_show_threshold ?? 2) === opt.value
+                                                                ? "border-[#C2A26A] bg-[#C2A26A]/15 text-[#DFCA9B]"
+                                                                : "border-border bg-background/40 text-foreground/70 hover:border-foreground/30"
+                                                        )}
+                                                    >
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <p className="text-[11px] text-foreground/55">
+                                                Kunder som når gränsen måste betala online vid nästa bokning.
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between pt-4 border-t border-border/60">
+                                        <span className="text-xs text-emerald-400 font-medium">
+                                            {shieldSaveSuccess ? 'Glowbook Shield-inställningar sparade.' : ''}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={isSavingShield}
+                                            onClick={async () => {
+                                                if (!salonData.id) return;
+                                                setIsSavingShield(true);
+                                                setShieldSaveSuccess(false);
+                                                try {
+                                                    const res = await fetch('/api/salons/update', {
+                                                        method: 'POST',
+                                                        headers: { 'Content-Type': 'application/json' },
+                                                        body: JSON.stringify({
+                                                            id: salonData.id,
+                                                            card_guarantee_enabled: Boolean(salonData.card_guarantee_enabled),
+                                                            no_show_fee_percent: salonData.no_show_fee_percent ?? 100,
+                                                            prepay_no_show_threshold: salonData.prepay_no_show_threshold ?? 2,
+                                                        }),
+                                                    });
+                                                    const json = await res.json();
+                                                    if (!res.ok || !json.success) {
+                                                        alert(json.error || 'Kunde inte spara inställningarna.');
+                                                    } else {
+                                                        for (const storage of [localStorage, sessionStorage]) {
+                                                            const raw = storage.getItem('glowbook_salon');
+                                                            if (raw) {
+                                                                try {
+                                                                    const parsed = JSON.parse(raw);
+                                                                    storage.setItem(
+                                                                        'glowbook_salon',
+                                                                        JSON.stringify({
+                                                                            ...parsed,
+                                                                            card_guarantee_enabled: Boolean(salonData.card_guarantee_enabled),
+                                                                            no_show_fee_percent: salonData.no_show_fee_percent ?? 100,
+                                                                            prepay_no_show_threshold: salonData.prepay_no_show_threshold ?? 2,
+                                                                        })
+                                                                    );
+                                                                } catch {}
+                                                            }
+                                                        }
+                                                        window.dispatchEvent(new Event('glowbook_update'));
+                                                        setShieldSaveSuccess(true);
+                                                        setTimeout(() => setShieldSaveSuccess(false), 3500);
+                                                    }
+                                                } catch {
+                                                    alert('Ett fel uppstod när inställningarna skulle sparas.');
+                                                } finally {
+                                                    setIsSavingShield(false);
+                                                }
+                                            }}
+                                            className="px-6 py-3 rounded-xl bg-[#C2A26A] hover:bg-[#DFCA9B] text-[#0B0B0C] font-bold text-xs uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50"
+                                        >
+                                            {isSavingShield ? 'Sparar...' : 'Spara Shield-inställningar'}
+                                        </button>
                                     </div>
                                 </section>
 

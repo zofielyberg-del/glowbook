@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import Header from "@/components/layout/Header";
-import { Clock, MapPin, Star, ChevronRight, CheckCircle2, X, Plus, Users, User, CreditCard, Wallet, AlertTriangle, Lock, ExternalLink, Coins, Check, ChevronLeft, ImageIcon, MessageSquare, Shield, Award, Package, Info, ShoppingBag, Store, Minus, Trash2, Calendar as CalendarIcon } from "lucide-react";
+import { Clock, MapPin, Star, ChevronRight, CheckCircle2, X, Plus, Users, User, CreditCard, Wallet, AlertTriangle, Lock, ExternalLink, Coins, Check, ChevronLeft, ImageIcon, MessageSquare, Shield, ShieldCheck, Award, Package, Info, ShoppingBag, Store, Minus, Trash2, Calendar as CalendarIcon } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import Calendar from "@/components/dashboard/Calendar";
 import clsx from "clsx";
@@ -260,6 +260,12 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
     const [selectedTime, setSelectedTime] = useState<{ day: string; time: string; fullDate: string; dayIndex: number } | null>(null);
     const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'onsite' | 'stripe' | 'giftcard'>('onsite');
     const [giftCardSecondaryMethod, setGiftCardSecondaryMethod] = useState<'onsite' | 'stripe'>('onsite');
+    const [customerRisk, setCustomerRisk] = useState<{
+        requiresPrepayment: boolean;
+        noShowCount: number;
+        cardGuaranteeEnabled: boolean;
+        noShowFeePercent: number;
+    } | null>(null);
     const [isBooked, setIsBooked] = useState(false);
     const [successAppointment, setSuccessAppointment] = useState<any>(null);
     const [isBooking, setIsBooking] = useState(false);
@@ -552,11 +558,31 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
                 setIsProviderLoggedIn(false);
             }
 
-            // Check for success redirect from Stripe
+            // Check for success redirect from Stripe (Payment or Glowbook Shield Card Guarantee)
             const params = new URLSearchParams(window.location.search);
             const bookingSuccess = params.get('booking_success') === 'true';
+            const guaranteeSuccess = params.get('guarantee_success') === 'true';
             const appointmentId = params.get('appointment_id');
-            if (bookingSuccess) {
+            const stripeSessionId = params.get('session_id');
+            if (guaranteeSuccess && stripeSessionId) {
+                setIsBooked(true);
+                setIsBookingModalOpen(true);
+                fetch('/api/bookings/card-guarantee/sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        sessionId: stripeSessionId,
+                        appointmentId: appointmentId || undefined,
+                    }),
+                })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success && data.appointment) {
+                            setSuccessAppointment(data.appointment);
+                        }
+                    })
+                    .catch(err => console.error('Error syncing card guarantee:', err));
+            } else if (bookingSuccess) {
                 setIsBooked(true);
                 setIsBookingModalOpen(true);
                 if (appointmentId) {
@@ -603,6 +629,34 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
         window.addEventListener('glowbook_update', checkCustomerLogin);
         return () => window.removeEventListener('glowbook_update', checkCustomerLogin);
     }, []);
+
+    // Check Glowbook Shield risk rules whenever customer enters email
+    useEffect(() => {
+        const emailVal = (customerInfo.email || '').trim();
+        if (!salon?.id || !emailVal.includes('@')) {
+            setCustomerRisk(null);
+            return;
+        }
+        const timer = setTimeout(() => {
+            fetch(`/api/bookings/customer-risk?salonId=${encodeURIComponent(salon.id)}&email=${encodeURIComponent(emailVal)}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        setCustomerRisk({
+                            requiresPrepayment: Boolean(data.requiresPrepayment),
+                            noShowCount: Number(data.noShowCount || 0),
+                            cardGuaranteeEnabled: Boolean(data.cardGuaranteeEnabled),
+                            noShowFeePercent: Number(data.noShowFeePercent ?? 100),
+                        });
+                        if (data.requiresPrepayment && salon.stripe_account_id) {
+                            setSelectedPaymentMethod(prev => (prev === 'onsite' ? 'stripe' : prev));
+                        }
+                    }
+                })
+                .catch(() => {});
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [salon?.id, salon?.stripe_account_id, customerInfo.email]);
 
     // NEW: Fetch available Glowpoints for this salon
     useEffect(() => {
@@ -709,6 +763,10 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
                 : (selectedPaymentMethod === 'giftcard' ? giftCardSecondaryMethod : selectedPaymentMethod);
 
             const isStripePayment = actualPaymentMethod === 'stripe' && finalTotal > 0;
+            const isCardGuarantee =
+                actualPaymentMethod === 'onsite' &&
+                Boolean(salon.card_guarantee_enabled && salon.stripe_account_id) &&
+                finalTotal > 0;
 
             const localStart = new Date(`${selectedTime.fullDate}T${selectedTime.time}:00`);
             const start_time = localStart.toISOString();
@@ -740,11 +798,11 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
                         ...customerInfo,
                         isLoggedIn: isCustomerLoggedIn
                     },
-                    paymentMethod: actualPaymentMethod,
+                    paymentMethod: isCardGuarantee ? 'card_guarantee' : actualPaymentMethod,
                     rewardInfo: useGlowpoints ? selectedReward : null,
                     giftCardCode: appliedGiftCardCode,
                     giftCardDiscount: appliedGiftCardDiscount,
-                    status: isStripePayment ? 'pending_payment' : 'confirmed',
+                    status: (isStripePayment || isCardGuarantee) ? 'pending_payment' : 'confirmed',
                     start_time,
                     end_time,
                     addedProducts: addedProductItems.map((p: any) => ({ id: p.id, name: p.name, quantity: 1 }))
@@ -772,7 +830,40 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
                 });
             }
 
-            // 2. Handle Payment Redirect if needed (gift card & Glowpoints are deducted in Stripe webhook on payment completion)
+            // 2a. Handle Glowbook Shield Card Guarantee SetupIntent redirect (0 kr charged today)
+            if (isCardGuarantee) {
+                try {
+                    const shieldRes = await fetch('/api/bookings/card-guarantee', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            appointmentId: bookingData.appointmentId,
+                            salonId: salon.id,
+                            serviceName: finalServiceName,
+                            customerEmail: customerInfo.email,
+                            customerName: `${customerInfo.firstName} ${customerInfo.lastName}`.trim(),
+                        }),
+                    });
+                    const shieldData = await shieldRes.json();
+                    if (!shieldRes.ok || shieldData.error || !shieldData.url) {
+                        throw new Error(shieldData.error || 'Kunde inte starta kortgaranti via Stripe.');
+                    }
+                    window.location.href = shieldData.url;
+                    return;
+                } catch (shieldErr: any) {
+                    if (bookingData.appointmentId) {
+                        await fetch('/api/bookings/cancel-pending', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ appointmentId: bookingData.appointmentId }),
+                        }).catch(() => {});
+                    }
+                    alert('Kunde inte starta kortgaranti: ' + shieldErr.message);
+                    return;
+                }
+            }
+
+            // 2b. Handle Payment Redirect if needed (gift card & Glowpoints are deducted in Stripe webhook on payment completion)
             if (isStripePayment) {
                 try {
                     const checkoutResponse = await fetch('/api/bookings/checkout', {
@@ -2146,24 +2237,45 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
 
                                                     <div className="space-y-4 pt-4">
                                                         <h4 className="text-[10px] font-black uppercase tracking-widest text-foreground/30 pl-1">{t('booking_payment_method')}</h4>
-                                                        <div className="grid grid-cols-1 gap-3">
-                                                            <div
-                                                                onClick={() => setSelectedPaymentMethod('onsite')}
-                                                                className={clsx(
-                                                                    "p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-4",
-                                                                    selectedPaymentMethod === 'onsite'
-                                                                        ? "border-champagne-500 bg-champagne-500/5 ring-1 ring-champagne-500"
-                                                                        : "border-border bg-card hover:border-foreground/10"
-                                                                )}
-                                                            >
-                                                                <div className={clsx("w-10 h-10 rounded-xl flex items-center justify-center", selectedPaymentMethod === 'onsite' ? "bg-champagne-500 text-white" : "bg-foreground/5 text-foreground/40")}>
-                                                                    <Wallet size={20} />
-                                                                </div>
-                                                                <div className="flex-1">
-                                                                    <h5 className="font-bold text-sm">Betala på plats</h5>
-                                                                    <p className="text-[10px] text-foreground/40 font-medium">Kort, Swish eller kontant</p>
-                                                                </div>
+                                                        {customerRisk?.requiresPrepayment && salon.stripe_account_id && (
+                                                            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 font-medium flex items-start gap-2.5">
+                                                                <ShieldCheck size={16} className="shrink-0 mt-0.5 text-amber-500" />
+                                                                <span>
+                                                                    På grund av tidigare uteblivna besök krävs förskottsbetalning online för denna bokning.
+                                                                </span>
                                                             </div>
+                                                        )}
+                                                        <div className="grid grid-cols-1 gap-3">
+                                                            {!(customerRisk?.requiresPrepayment && salon.stripe_account_id) && (
+                                                                <div
+                                                                    onClick={() => setSelectedPaymentMethod('onsite')}
+                                                                    className={clsx(
+                                                                        "p-4 rounded-2xl border transition-all cursor-pointer flex items-center gap-4",
+                                                                        selectedPaymentMethod === 'onsite'
+                                                                            ? "border-champagne-500 bg-champagne-500/5 ring-1 ring-champagne-500"
+                                                                            : "border-border bg-card hover:border-foreground/10"
+                                                                    )}
+                                                                >
+                                                                    <div className={clsx("w-10 h-10 rounded-xl flex items-center justify-center", selectedPaymentMethod === 'onsite' ? "bg-champagne-500 text-white" : "bg-foreground/5 text-foreground/40")}>
+                                                                        <Wallet size={20} />
+                                                                    </div>
+                                                                    <div className="flex-1">
+                                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                                            <h5 className="font-bold text-sm">Betala på plats</h5>
+                                                                            {salon.card_guarantee_enabled && salon.stripe_account_id && (
+                                                                                <span className="inline-flex items-center gap-1 text-[8px] bg-[#C2A26A]/20 text-[#C2A26A] border border-[#C2A26A]/40 px-1.5 py-0.5 rounded font-black uppercase tracking-wider">
+                                                                                    Kortgaranti · 0 kr idag
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        <p className="text-[10px] text-foreground/40 font-medium">
+                                                                            {salon.card_guarantee_enabled && salon.stripe_account_id
+                                                                                ? `0 kr dras idag. Kort verifieras via Stripe (no-show-avgift ${salon.no_show_fee_percent ?? 100} % vid uteblivet besök).`
+                                                                                : 'Kort, Swish eller kontant'}
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                            )}
 
                                                             {salon.stripe_account_id && (
                                                                 <div

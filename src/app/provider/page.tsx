@@ -48,6 +48,8 @@ export default function ProviderDashboard() {
     const [modalMode, setModalMode] = useState<'manual' | 'share'>('manual');
     const [generatedLink, setGeneratedLink] = useState('');
     const [copied, setCopied] = useState(false);
+    const [noShowModalTarget, setNoShowModalTarget] = useState<any | null>(null);
+    const [isMarkingNoShow, setIsMarkingNoShow] = useState(false);
 
     const [bookingData, setBookingData] = useState({
         clientName: '',
@@ -389,6 +391,56 @@ export default function ProviderDashboard() {
         window.dispatchEvent(new Event('glowbook_update'));
     };
 
+    const handleMarkNoShow = async (chargeFee: boolean) => {
+        if (!noShowModalTarget || isMarkingNoShow) return;
+        setIsMarkingNoShow(true);
+        try {
+            const res = await fetch('/api/bookings/no-show', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    appointmentId: noShowModalTarget.id,
+                    chargeFee,
+                }),
+            });
+            const result = await res.json();
+            if (!res.ok || !result.success) {
+                alert(result.error || 'Kunde inte registrera No-Show.');
+                return;
+            }
+
+            const updatedList = allAppointments.map((a: any) =>
+                a.id === noShowModalTarget.id
+                    ? {
+                        ...a,
+                        status: 'no_show',
+                        card_guarantee_status: result.cardGuaranteeStatus || a.card_guarantee_status,
+                        no_show_charged_amount: result.chargedAmount || a.no_show_charged_amount,
+                    }
+                    : a
+            );
+            setAllAppointments(updatedList);
+
+            const saved = sessionStorage.getItem('glowbook_salon') || localStorage.getItem('glowbook_salon');
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                const next = { ...parsed, appointments: updatedList };
+                localStorage.setItem('glowbook_salon', JSON.stringify(next));
+                sessionStorage.setItem('glowbook_salon', JSON.stringify(next));
+                window.dispatchEvent(new Event('glowbook_update'));
+            }
+
+            setCancellationNotice(result.message || 'Bokningen markerades som No-Show.');
+            setTimeout(() => setCancellationNotice(null), 6000);
+            setNoShowModalTarget(null);
+        } catch (err) {
+            console.error('Failed marking no-show:', err);
+            alert('Ett tekniskt fel uppstod vid registrering av No-Show.');
+        } finally {
+            setIsMarkingNoShow(false);
+        }
+    };
+
     const todayStr = format(toStockholmDate(), 'yyyy-MM-dd');
 
     const UPCOMING_TODAY = allAppointments
@@ -435,7 +487,7 @@ export default function ProviderDashboard() {
     const productOrdersCount = UPCOMING_TODAY.filter(isProductOrder).length;
     const treatmentsCount = UPCOMING_TODAY.length - productOrdersCount;
 
-    const nextCustomer = UPCOMING_TODAY.find((apt: any) => apt.status !== 'completed' && apt.status !== 'cancelled');
+    const nextCustomer = UPCOMING_TODAY.find((apt: any) => apt.status !== 'completed' && apt.status !== 'cancelled' && apt.status !== 'no_show');
 
     const todayRevenue = UPCOMING_TODAY.reduce((sum: number, apt: any) => {
         if (apt.status === 'cancelled') return sum;
@@ -733,6 +785,8 @@ export default function ProviderDashboard() {
                             const timeStr = item.startTime || (item.start_time ? format(toStockholmDate(new Date(item.start_time)), 'HH:mm') : '--:--');
                             const isCancelled = item.status === 'cancelled';
                             const isCompleted = item.status === 'completed';
+                            const isNoShow = item.status === 'no_show';
+                            const hasCardGuarantee = item.card_guarantee_status === 'secured';
                             const isProd = isProductOrder(item);
                             const payInfo = getPaymentMethodInfo(item.payment_method || item.paymentMethod);
 
@@ -741,7 +795,7 @@ export default function ProviderDashboard() {
                                     key={item.id}
                                     className={clsx(
                                         "p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors",
-                                        isCancelled ? "opacity-40" : "hover:bg-white/[0.02]"
+                                        isCancelled || isNoShow ? "opacity-60" : "hover:bg-white/[0.02]"
                                     )}
                                 >
                                     <div className="flex items-center gap-4 min-w-0">
@@ -750,13 +804,18 @@ export default function ProviderDashboard() {
                                         </div>
                                         <div className="w-1 h-8 rounded-full bg-neutral-700 shrink-0" />
                                         <div className="min-w-0">
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex items-center gap-2 flex-wrap">
                                                 <p className={clsx("text-sm font-medium truncate", isCancelled ? "line-through text-neutral-400" : "text-white")}>
                                                     {item.clientName || item.customer_name || 'Kund'}
                                                 </p>
                                                 {isProd && (
                                                     <span className="px-2 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider bg-[#C2A26A]/15 text-[#DFCA9B] border border-[#C2A26A]/30 shrink-0">
                                                         Upphämtning
+                                                    </span>
+                                                )}
+                                                {hasCardGuarantee && !isNoShow && !isCancelled && (
+                                                    <span className="px-2 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider bg-[#C2A26A]/15 text-[#DFCA9B] border border-[#C2A26A]/30 shrink-0 inline-flex items-center gap-1">
+                                                        <ShieldCheck size={10} /> Kortgaranti
                                                     </span>
                                                 )}
                                             </div>
@@ -766,7 +825,7 @@ export default function ProviderDashboard() {
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto pt-2 sm:pt-0 border-t border-white/[0.04] sm:border-t-0">
+                                    <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto pt-2 sm:pt-0 border-t border-white/[0.04] sm:border-t-0">
                                         <div className="text-right">
                                             <span className="text-xs font-semibold text-neutral-200 block">
                                                 {Number(item.price || item.total_price || 0).toLocaleString('sv-SE')} {currency}
@@ -780,17 +839,33 @@ export default function ProviderDashboard() {
                                             <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wider uppercase bg-red-500/10 text-red-400 border border-red-500/20">
                                                 Avbokad
                                             </span>
+                                        ) : isNoShow ? (
+                                            <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wider uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                                {Number(item.no_show_charged_amount || 0) > 0
+                                                    ? `No-Show · ${Number(item.no_show_charged_amount)} ${currency} debiterad`
+                                                    : 'No-Show'}
+                                            </span>
                                         ) : isCompleted ? (
                                             <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wider uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
                                                 <CheckCircle2 size={12} /> {isProd ? 'Utlämnad' : 'Genomförd'}
                                             </span>
                                         ) : (
-                                            <button
-                                                onClick={() => handleApproveAppointment(item.id)}
-                                                className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-emerald-500/20 hover:text-emerald-300 text-neutral-300 text-[11px] font-medium border border-white/[0.08] transition-colors"
-                                            >
-                                                {isProd ? 'Markera utlämnad' : 'Markera som klar'}
-                                            </button>
+                                            <div className="flex items-center gap-2">
+                                                {!isProd && (
+                                                    <button
+                                                        onClick={() => setNoShowModalTarget(item)}
+                                                        className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[11px] font-medium border border-amber-500/25 transition-colors"
+                                                    >
+                                                        No-Show
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={() => handleApproveAppointment(item.id)}
+                                                    className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-emerald-500/20 hover:text-emerald-300 text-neutral-300 text-[11px] font-medium border border-white/[0.08] transition-colors"
+                                                >
+                                                    {isProd ? 'Markera utlämnad' : 'Markera som klar'}
+                                                </button>
+                                            </div>
                                         )}
                                     </div>
                                 </div>
@@ -819,6 +894,88 @@ export default function ProviderDashboard() {
                 </div>
                 <RevenueChart currency={currency} data={dailyRevenue} labels={revenueLabels} />
             </section>
+
+            {/* MODAL: GLOWBOOK SHIELD NO-SHOW */}
+            <AnimatePresence>
+                {noShowModalTarget && (() => {
+                    const hasSecuredCard = noShowModalTarget.card_guarantee_status === 'secured';
+                    const feePct = (user as any)?.no_show_fee_percent ?? 100;
+                    const basePrice = Number(noShowModalTarget.price || noShowModalTarget.total_price || 0);
+                    const feeAmount = Math.round((basePrice * feePct) / 100);
+                    return (
+                        <div className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                            <motion.div
+                                initial={{ opacity: 0, scale: 0.95 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0, scale: 0.95 }}
+                                className="w-full max-w-md rounded-2xl bg-[#141417] border border-white/[0.1] p-6 space-y-5 shadow-2xl"
+                            >
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300">
+                                            <ShieldCheck size={20} />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-base font-semibold text-white">Glowbook Shield · No-Show</h3>
+                                            <p className="text-xs text-neutral-400">Registrera uteblivet besök</p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => !isMarkingNoShow && setNoShowModalTarget(null)}
+                                        className="text-neutral-500 hover:text-white transition-colors"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+
+                                <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07] space-y-1.5 text-xs">
+                                    <p className="text-white font-semibold">
+                                        {noShowModalTarget.clientName || noShowModalTarget.customer_name || 'Kund'}
+                                    </p>
+                                    <p className="text-neutral-400">
+                                        {noShowModalTarget.service || noShowModalTarget.service_name || 'Behandling'} · {basePrice} {currency}
+                                    </p>
+                                    <p className={hasSecuredCard ? 'text-[#DFCA9B] font-medium pt-1' : 'text-neutral-500 pt-1'}>
+                                        {hasSecuredCard
+                                            ? `Kortgaranti verifierad via Stripe. Automatisk avgift (${feePct} %): ${feeAmount} ${currency}.`
+                                            : 'Ingen kortgaranti sparad på denna bokning. Kundens no-show-historik uppdateras automatiskt.'}
+                                    </p>
+                                </div>
+
+                                <div className="flex flex-col gap-2.5">
+                                    {hasSecuredCard && feeAmount > 0 && (
+                                        <button
+                                            disabled={isMarkingNoShow}
+                                            onClick={() => handleMarkNoShow(true)}
+                                            className="w-full py-3 rounded-xl bg-[#C2A26A] hover:bg-[#DFCA9B] text-[#0B0B0C] font-semibold text-xs uppercase tracking-wider transition-colors disabled:opacity-50"
+                                        >
+                                            {isMarkingNoShow ? 'Debiterar...' : `Markera No-Show & debitera ${feeAmount} ${currency}`}
+                                        </button>
+                                    )}
+                                    <button
+                                        disabled={isMarkingNoShow}
+                                        onClick={() => handleMarkNoShow(false)}
+                                        className="w-full py-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-white font-medium text-xs transition-colors border border-white/[0.08] disabled:opacity-50"
+                                    >
+                                        {isMarkingNoShow
+                                            ? 'Sparar...'
+                                            : hasSecuredCard
+                                                ? 'Markera No-Show utan att debitera kort'
+                                                : 'Bekräfta No-Show'}
+                                    </button>
+                                    <button
+                                        disabled={isMarkingNoShow}
+                                        onClick={() => setNoShowModalTarget(null)}
+                                        className="w-full py-2.5 text-xs text-neutral-400 hover:text-white transition-colors"
+                                    >
+                                        Avbryt
+                                    </button>
+                                </div>
+                            </motion.div>
+                        </div>
+                    );
+                })()}
+            </AnimatePresence>
 
             {/* MODAL: PAUS / BLOCKA TID & DELA LÄNK */}
             <AnimatePresence>

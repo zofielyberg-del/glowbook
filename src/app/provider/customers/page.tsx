@@ -16,6 +16,8 @@ type Customer = {
     lastVisit: string;
     totalBookings: number;
     totalCancellations: number;
+    totalNoShows?: number;
+    requiresPrepayment?: boolean;
     status: string;
 };
 
@@ -435,7 +437,8 @@ export default function CustomersPage() {
                                         <th className="px-3 sm:px-4 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider whitespace-nowrap">Senaste besök</th>
                                         <th className="px-2 sm:px-3 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center whitespace-nowrap">Bokningar</th>
                                         <th className="px-2 sm:px-3 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center whitespace-nowrap">Avbokningar</th>
-                                        <th className="px-3 sm:px-4 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center">Status</th>
+                                        <th className="px-2 sm:px-3 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center whitespace-nowrap">No-Shows</th>
+                                        <th className="px-3 sm:px-4 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center">Pålitlighet</th>
                                         <th className="px-3 sm:px-4 py-3 text-[10px] font-semibold text-neutral-400 uppercase tracking-wider text-center w-14">Åtgärd</th>
                                     </tr>
                                 </thead>
@@ -488,10 +491,30 @@ export default function CustomersPage() {
                                                     {c.totalCancellations}
                                                 </span>
                                             </td>
-                                            <td className="px-3 sm:px-4 py-3 sm:py-3.5 text-center">
-                                                <span className="inline-block px-2.5 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-[10px] font-semibold uppercase tracking-wider">
-                                                    Aktiv
+                                            <td className="px-2 sm:px-3 py-3 sm:py-3.5 text-xs font-semibold text-center whitespace-nowrap">
+                                                <span className={clsx(
+                                                    "inline-block px-2 py-0.5 rounded-md text-xs",
+                                                    (c.totalNoShows || 0) > 0
+                                                        ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                                        : "bg-white/[0.04] text-neutral-400 border border-white/[0.06]"
+                                                )}>
+                                                    {c.totalNoShows || 0}
                                                 </span>
+                                            </td>
+                                            <td className="px-3 sm:px-4 py-3 sm:py-3.5 text-center">
+                                                {c.requiresPrepayment ? (
+                                                    <span className="inline-block px-2.5 py-0.5 bg-red-500/15 text-red-300 border border-red-500/30 rounded-full text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap">
+                                                        Förskottskrav
+                                                    </span>
+                                                ) : (c.totalNoShows || 0) > 0 ? (
+                                                    <span className="inline-block px-2.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded-full text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap">
+                                                        Observera
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-block px-2.5 py-0.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap">
+                                                        Pålitlig
+                                                    </span>
+                                                )}
                                             </td>
                                             <td className="px-3 sm:px-4 py-3 sm:py-3.5 text-center w-14">
                                                 <button

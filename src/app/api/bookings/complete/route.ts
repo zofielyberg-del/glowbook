@@ -35,6 +35,25 @@ export async function POST(req: Request) {
             data: { status: 'completed' }
         });
 
+        // 2.2 Update SalonCustomer completed visit count
+        if (appointment.salon_id && appointment.customer_email) {
+            try {
+                const normalizedEmail = appointment.customer_email.trim().toLowerCase();
+                const existingCust = await prisma.salonCustomer.findFirst({
+                    where: {
+                        salon_id: appointment.salon_id,
+                        email: { equals: normalizedEmail, mode: 'insensitive' },
+                    },
+                });
+                if (existingCust) {
+                    await prisma.salonCustomer.update({
+                        where: { id: existingCust.id },
+                        data: { completed_count: { increment: 1 } },
+                    });
+                }
+            } catch {}
+        }
+
         // 2.5 Trigger rewards logging if salon has rewards enabled
         await triggerBookingCompletedReward({
             appointmentId: appointment.id,

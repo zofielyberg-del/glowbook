@@ -53,6 +53,9 @@ model Salon {
   owner_id            String?
   availability        Json?
   cancellation_window_hours Int?               @default(24)
+  card_guarantee_enabled    Boolean?           @default(false)
+  no_show_fee_percent       Int?               @default(100)
+  prepay_no_show_threshold  Int?               @default(2)
   duration            Int?               @default(1)
   is_verified         Boolean?           @default(false)
   verification_requested Boolean?        @default(false)
@@ -137,10 +140,16 @@ model Appointment {
   status          String?       @default("pending")
   payment_method  String?
   payment_id      String?
-  total_price      Decimal?
-  currency         String?       @default("SEK")
-  reminder_sent_at DateTime?
-  created_at       DateTime?     @default(now())
+  total_price                Decimal?
+  currency                   String?       @default("SEK")
+  reminder_sent_at           DateTime?
+  stripe_customer_id         String?
+  stripe_payment_method_id   String?
+  card_guarantee_status      String?       @default("none")
+  no_show_charged_amount     Decimal?
+  no_show_payment_intent_id  String?
+  no_show_marked_at          DateTime?
+  created_at                 DateTime?     @default(now())
   customer        Profile?      @relation(fields: [customer_id], references: [id])
   practitioner    Practitioner? @relation(fields: [practitioner_id], references: [id])
   salon           Salon?        @relation(fields: [salon_id], references: [id], onDelete: Cascade)
@@ -251,9 +260,11 @@ model SalonCustomer {
   last_name   String?
   email       String?
   phone       String?
-  notes       String?  @db.Text
-  allergies   String?  @db.Text
-  is_hidden   Boolean  @default(false)
+  notes           String?  @db.Text
+  allergies       String?  @db.Text
+  no_show_count   Int      @default(0)
+  completed_count Int      @default(0)
+  is_hidden       Boolean  @default(false)
   source      String   @default("manual")
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt

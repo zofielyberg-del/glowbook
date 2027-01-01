@@ -4,6 +4,7 @@ import { sendCustomerBookingConfirmation, sendProviderBookingNotification, sendG
 import { emitAvailabilityUpdate } from '@/lib/realtime';
 import { getStockholmDate } from '@/lib/date';
 import { stripe } from '@/lib/stripe';
+import { getCustomerRiskSummary } from '@/lib/shield';
 
 
 export async function POST(req: Request) {
@@ -113,6 +114,25 @@ export async function POST(req: Request) {
         }
 
         const isPlaceholderEmail = String(customerInfo.email || '').toLowerCase().endsWith('@noemail.glowbook.se');
+
+        // Server-side Glowbook Shield risk check: enforce online prepayment if customer reached salon's no-show threshold
+        if (sid && !isPlaceholderEmail && paymentMethod !== 'stripe' && paymentMethod !== 'giftcard') {
+            try {
+                const risk = await getCustomerRiskSummary(sid, customerInfo.email);
+                if (risk.requiresPrepayment) {
+                    return NextResponse.json(
+                        {
+                            error: 'På grund av tidigare uteblivna besök krävs förskottsbetalning online för denna bokning.',
+                            requiresPrepayment: true,
+                            noShowCount: risk.noShowCount,
+                        },
+                        { status: 400 }
+                    );
+                }
+            } catch (riskErr) {
+                console.error('[Confirm] Customer risk check failed:', riskErr);
+            }
+        }
 
         // 2. Create or update customer profile (skip dummy manual-booking emails)
         let profileId: string | undefined;
@@ -292,8 +312,8 @@ export async function POST(req: Request) {
                     }
                 }
 
-                // 3a-extra. For direct (non-Stripe) bookings, atomically redeem gift card & Glowpoints inside the transaction
-                if (paymentMethod !== 'stripe') {
+                // 3a-extra. For direct (non-Stripe, non-card-guarantee) bookings, atomically redeem gift card & Glowpoints inside the transaction
+                if (paymentMethod !== 'stripe' && paymentMethod !== 'card_guarantee') {
                     const numericDiscount = Number(giftCardDiscount || 0);
                     if (giftCardCode && numericDiscount > 0) {
                         const normalizedCode = String(giftCardCode).trim().toUpperCase();
@@ -363,8 +383,9 @@ export async function POST(req: Request) {
                         end_time: endDateTime,
                         booking_date: new Date(date),
                         total_price: price,
-                        status: status,
+                        status: paymentMethod === 'card_guarantee' ? 'pending_payment' : status,
                         payment_method: paymentMethod,
+                        card_guarantee_status: paymentMethod === 'card_guarantee' ? 'pending_setup' : 'none',
                         payment_id: redeemedGiftCard ? `giftcard_${redeemedGiftCard.code}` : undefined
                     }
                 });
@@ -455,9 +476,9 @@ export async function POST(req: Request) {
             }
         }
 
-        // 4. Send Email Notifications (Only for non-Stripe direct payments like onsite/giftcard)
-        // Stripe payments will receive confirmations via webhook after successful payment.
-        if (paymentMethod !== 'stripe') {
+        // 4. Send Email Notifications (Only for non-Stripe & non-card-guarantee direct bookings)
+        // Stripe Checkout & Card Guarantee SetupIntent send confirmations after Stripe completes.
+        if (paymentMethod !== 'stripe' && paymentMethod !== 'card_guarantee') {
             const amount = Number(price) || 0;
             const pointsEarned = Math.floor(amount / 10) * 5;
 

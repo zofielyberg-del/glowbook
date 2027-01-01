@@ -13,6 +13,7 @@ import {
     sendCancellationEmail,
     sendGiftCardUsageEmail
 } from '@/lib/email';
+import { finalizeCardGuaranteeSession } from '@/lib/shield';
 
 // Rebuild trigger: apply updated Vercel environment variables
 
@@ -54,6 +55,20 @@ export async function POST(req: Request) {
     // Handle Checkout Completed
     if (event.type === 'checkout.session.completed') {
         const type = session.metadata?.type;
+
+        // Handle Glowbook Shield Card Guarantee SetupIntent completion
+        if (type === 'card_guarantee' || session.mode === 'setup') {
+            try {
+                await finalizeCardGuaranteeSession({
+                    sessionId: session.id,
+                    appointmentId: session.metadata?.appointmentId,
+                    salonId: session.metadata?.salonId,
+                });
+            } catch (shieldErr) {
+                console.error('[Webhook] Failed finalizing card guarantee session:', shieldErr);
+            }
+            return NextResponse.json({ received: true });
+        }
 
         // 🎯 BULLSEYE: Handle Gift Card Payment Success
         if (type === 'giftcard') {

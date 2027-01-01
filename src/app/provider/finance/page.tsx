@@ -167,11 +167,25 @@ export default function FinancePage() {
     }, [appointments]);
 
     // Financial Computations
-    const nonCancelled = useMemo(() => transactions.filter(t => !t.isCancelled), [transactions]);
+    const nonCancelled = useMemo(() => transactions.filter(t => !t.isCancelled && t.status !== 'no_show'), [transactions]);
 
     const totalRevenue = useMemo(() => {
         return nonCancelled.reduce((sum, tr) => sum + tr.amount, 0);
     }, [nonCancelled]);
+
+    // Glowbook Shield Metrics
+    const shieldMetrics = useMemo(() => {
+        const secured = appointments.filter((a: any) => a.card_guarantee_status === 'secured' && a.status !== 'cancelled');
+        const securedValue = secured.reduce((sum: number, a: any) => sum + Number(a.price || a.total_price || 0), 0);
+        const noShows = appointments.filter((a: any) => a.status === 'no_show');
+        const recoveredFees = noShows.reduce((sum: number, a: any) => sum + Number(a.no_show_charged_amount || 0), 0);
+        return {
+            securedCount: secured.length,
+            securedValue,
+            noShowCount: noShows.length,
+            recoveredFees,
+        };
+    }, [appointments]);
 
     const onlineRevenue = useMemo(() => {
         return nonCancelled.filter(tr => tr.category === 'online' || tr.category === 'giftcard').reduce((sum, tr) => sum + tr.amount, 0);
@@ -326,6 +340,41 @@ export default function FinancePage() {
                             {onsiteRevenue.toLocaleString('sv-SE')} <span className="text-sm font-normal text-neutral-400">{currency}</span>
                         </p>
                         <p className="text-[11px] text-neutral-400 mt-1">Kort, Swish eller kontant i salong</p>
+                    </div>
+                </div>
+            </div>
+
+            {/* Glowbook Shield Live Protection Metrics */}
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#111114] border border-[#C2A26A]/25 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                    <div className="p-2.5 rounded-xl bg-[#C2A26A]/15 text-[#DFCA9B] border border-[#C2A26A]/30 shrink-0">
+                        <ShieldCheck size={20} />
+                    </div>
+                    <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#DFCA9B]">
+                            Glowbook Shield · No-Show-skydd
+                        </p>
+                        <p className="text-xs text-neutral-400 mt-1">
+                            {user?.card_guarantee_enabled
+                                ? `Aktiv kortgaranti (${user?.no_show_fee_percent ?? 100} % no-show-avgift · automatiskt förskottskrav efter ${user?.prepay_no_show_threshold ?? 2} no-shows).`
+                                : 'Aktivera kortgaranti under Inställningar > Betalningar för att skydda bokningar som betalas på plats.'}
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-6 shrink-0">
+                    <div>
+                        <p className="text-[10px] uppercase tracking-wider text-neutral-400">Skyddat via kortgaranti</p>
+                        <p className="text-lg font-medium text-white">
+                            {shieldMetrics.securedValue.toLocaleString('sv-SE')} <span className="text-xs text-neutral-400">{currency}</span>
+                            <span className="ml-2 text-[11px] text-neutral-500">({shieldMetrics.securedCount} st)</span>
+                        </p>
+                    </div>
+                    <div className="h-8 w-px bg-white/[0.08]" />
+                    <div>
+                        <p className="text-[10px] uppercase tracking-wider text-neutral-400">Indrivna no-show-avgifter</p>
+                        <p className="text-lg font-medium text-[#DFCA9B]">
+                            {shieldMetrics.recoveredFees.toLocaleString('sv-SE')} <span className="text-xs text-neutral-400">{currency}</span>
+                        </p>
                     </div>
                 </div>
             </div>
