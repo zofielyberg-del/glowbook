@@ -64,6 +64,7 @@ const mapCategoryToProfessional = (cat: any): string => {
 
 type Provider = {
     id: string;
+    slug?: string;
     name: string;
     salon: string;
     email: string;
@@ -139,6 +140,7 @@ export default function AdminDashboard() {
                     // Map DB Salons to Provider type
                     const mappedProviders: Provider[] = data.salons.map((s: any) => ({
                         id: s.id,
+                        slug: s.slug || '',
                         name: `${s.owner?.first_name || ''} ${s.owner?.last_name || ''}`.trim() || s.name || 'Ägare',
                         salon: s.name || 'Min Salong',
                         email: s.owner?.email || s.email || '',
@@ -2178,18 +2180,24 @@ export default function AdminDashboard() {
                                 <div className="flex gap-3">
                                     <Link
                                         href="/provider"
-                                        onClick={() => { 
+                                        onClick={() => {
                                             const salonSession = {
                                                 id: impersonateTarget.id,
+                                                slug: impersonateTarget.slug || '',
                                                 email: impersonateTarget.email,
                                                 name: impersonateTarget.salon,
                                                 tier: impersonateTarget.tier || 'bas',
+                                                membership_tier: impersonateTarget.tier || 'bas',
+                                                subscription_status: impersonateTarget.status || 'active',
                                                 role: 'owner',
                                                 isImpersonated: true
                                             };
-                                            sessionStorage.setItem('glowbook_salon', JSON.stringify(salonSession));
-                                            setShowImpersonateModal(false); 
-                                            setImpersonateTarget(null); 
+                                            const serialized = JSON.stringify(salonSession);
+                                            sessionStorage.setItem('glowbook_salon', serialized);
+                                            localStorage.setItem('glowbook_salon', serialized);
+                                            window.dispatchEvent(new Event('glowbook_update'));
+                                            setShowImpersonateModal(false);
+                                            setImpersonateTarget(null);
                                         }}
                                         className="flex-1 bg-violet-500 text-white py-4 rounded-2xl font-bold hover:bg-violet-600 transition-all flex items-center justify-center gap-2 text-center"
                                     >

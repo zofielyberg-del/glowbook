@@ -268,6 +268,27 @@ export default function ProviderShell({ children }: { children: React.ReactNode 
 
             {/* MAIN CONTENT OUTLET */}
             <div className="flex-1 min-w-0 bg-[#0B0B0C]">
+                {user?.isImpersonated && (
+                    <div className="bg-[#C2A26A]/15 border-b border-[#C2A26A]/30 px-5 sm:px-8 py-2.5 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-2 text-xs text-[#DFCA9B] min-w-0">
+                            <ShieldCheck size={15} className="text-[#C2A26A] shrink-0" />
+                            <span className="truncate">
+                                Admin-läge: Visar <strong className="text-white">{salonName}</strong>
+                            </span>
+                        </div>
+                        <button
+                            onClick={() => {
+                                sessionStorage.removeItem('glowbook_salon');
+                                localStorage.removeItem('glowbook_salon');
+                                window.dispatchEvent(new Event('glowbook_update'));
+                                router.push('/admin');
+                            }}
+                            className="shrink-0 px-3 py-1 rounded-lg bg-[#C2A26A] text-[#0B0B0C] text-[11px] font-semibold hover:bg-[#DFCA9B] transition-colors"
+                        >
+                            Tillbaka till Admin
+                        </button>
+                    </div>
+                )}
                 {children}
             </div>
         </div>

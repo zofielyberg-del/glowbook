@@ -41,9 +41,34 @@ export function useAuth() {
             }
         }
 
-        if (adminData && (!parsedSalon || !parsedSalon.isImpersonated)) {
+        const isProviderRoute =
+            typeof window !== 'undefined' && window.location.pathname.startsWith('/provider');
+
+        if (adminData && (!parsedSalon || (!parsedSalon.isImpersonated && !isProviderRoute))) {
             try {
                 const parsedAdmin = JSON.parse(adminData);
+
+                // If an admin navigates directly to /provider without an impersonated salon,
+                // automatically hydrate their own salon (if they own one) so /provider never shows empty placeholders.
+                if (isProviderRoute && !parsedSalon) {
+                    try {
+                        const sessRes = await fetch('/api/auth/session', { cache: 'no-store' });
+                        const sessJson = await sessRes.json();
+                        if (sessJson.authenticated && sessJson.session?.salonId) {
+                            const salonRes = await fetch(`/api/salons/get?id=${sessJson.session.salonId}&_t=${Date.now()}`, { cache: 'no-store' });
+                            const salonJson = await salonRes.json();
+                            if (salonJson.success && salonJson.salon) {
+                                const hydrated = { ...salonJson.salon, isImpersonated: true };
+                                const serialized = JSON.stringify(hydrated);
+                                sessionStorage.setItem('glowbook_salon', serialized);
+                                localStorage.setItem('glowbook_salon', serialized);
+                                setState({ user: hydrated, role: 'salon_owner', isLoading: false });
+                                return;
+                            }
+                        }
+                    } catch {}
+                }
+
                 setState(prev => {
                     if (prev.user && prev.user.id === parsedAdmin.id && JSON.stringify(prev.user) === JSON.stringify(parsedAdmin)) {
                         return prev;
@@ -118,6 +143,7 @@ export function useAuth() {
                             const refreshedData = {
                                 ...currentData,
                                 ...serverResult.salon,
+                                ...(currentData.isImpersonated ? { isImpersonated: true } : {}),
                                 availability: recentMut
                                     ? currentData.availability
                                     : (serverResult.salon.availability || currentData.availability)

@@ -38,6 +38,11 @@ export async function GET(req: Request) {
                 return clearSessionCookie(res);
             }
 
+            const ownedSalon = await prisma.salon.findFirst({
+                where: { owner_id: profile.id },
+                select: { id: true, slug: true, name: true },
+            });
+
             return NextResponse.json(
                 {
                     authenticated: true,
@@ -45,7 +50,7 @@ export async function GET(req: Request) {
                         sub: session.sub,
                         email: profile.email,
                         role: session.role,
-                        salonId: session.salonId || null,
+                        salonId: session.salonId || ownedSalon?.id || null,
                     },
                     user: {
                         id: profile.id,

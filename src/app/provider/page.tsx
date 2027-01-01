@@ -116,7 +116,18 @@ export default function ProviderDashboard() {
         }
 
         const loadDashboardData = () => {
-            const data = user;
+            let data = user;
+            if (!data?.name || !data?.slug) {
+                try {
+                    const cached = sessionStorage.getItem('glowbook_salon') || localStorage.getItem('glowbook_salon');
+                    if (cached) {
+                        const parsed = JSON.parse(cached);
+                        if (parsed && (parsed.name || parsed.slug)) {
+                            data = { ...(data || {}), ...parsed };
+                        }
+                    }
+                } catch {}
+            }
             if (data) {
                 setSalonName(data.name || 'Salong');
 
@@ -183,8 +194,21 @@ export default function ProviderDashboard() {
         };
     }, [user, authLoading, isLoggedIn, router]);
 
+    const resolvedSalonName = (user as any)?.name || salonName;
+    const resolvedSalonSlug =
+        (user as any)?.slug ||
+        (resolvedSalonName && resolvedSalonName !== 'Salong'
+            ? resolvedSalonName
+                .toLowerCase()
+                .trim()
+                .replace(/[åäæ]/g, 'a')
+                .replace(/[öø]/g, 'o')
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+            : '');
+
     const handleCopyBookingLink = async () => {
-        const bookingLink = typeof window !== 'undefined' ? `${window.location.origin}/salon/${user?.slug || ''}` : '';
+        const bookingLink = typeof window !== 'undefined' ? `${window.location.origin}/salon/${resolvedSalonSlug}` : '';
         try {
             await navigator.clipboard.writeText(bookingLink);
             setCopied(true);
@@ -490,7 +514,7 @@ export default function ProviderDashboard() {
                         className="text-3xl sm:text-4xl font-normal text-white tracking-tight"
                         style={{ fontFamily: 'var(--font-cormorant), "Cormorant Garamond", Georgia, serif' }}
                     >
-                        {getGreeting()}, {salonName}
+                        {getGreeting()}, {resolvedSalonName}
                     </h1>
                     <p className="text-xs text-neutral-400 capitalize">
                         {format(toStockholmDate(), 'EEEE, d MMMM yyyy', { locale: sv })}
@@ -581,7 +605,7 @@ export default function ProviderDashboard() {
                             <Sparkles size={18} strokeWidth={1.5} className="text-[#C2A26A]" />
                         </div>
                         <p className="text-xs font-mono text-neutral-300 truncate">
-                            glowbook.se/salon/{user?.slug || 'ditt-namn'}
+                            glowbook.se/salon/{resolvedSalonSlug || 'ditt-namn'}
                         </p>
                     </div>
                     <button
