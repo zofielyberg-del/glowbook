@@ -5,6 +5,7 @@ import { emitAvailabilityUpdate } from '@/lib/realtime';
 import { getStockholmDate } from '@/lib/date';
 import { stripe } from '@/lib/stripe';
 import { getCustomerRiskSummary } from '@/lib/shield';
+import { markWaitlistConvertedIfMatched } from '@/lib/smart-fill';
 
 
 export async function POST(req: Request) {
@@ -638,6 +639,20 @@ export async function POST(req: Request) {
         // Emit real‑time update so clients refresh availability
         if (salonId) {
             emitAvailabilityUpdate(salonId, { salonId });
+        }
+
+        // Track Smart Fill conversion if customer came from the salon's waitlist
+        if (sid && appointment?.id && customerInfo?.email && !isPlaceholderEmail) {
+            try {
+                await markWaitlistConvertedIfMatched({
+                    salonId: sid,
+                    customerEmail: customerInfo.email,
+                    appointmentId: appointment.id,
+                    totalPrice: Number(price || 0),
+                });
+            } catch (wlErr) {
+                console.error('[Smart Fill] Non-fatal waitlist conversion tracking error:', wlErr);
+            }
         }
 
         return NextResponse.json({

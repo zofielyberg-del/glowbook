@@ -79,6 +79,7 @@ model Salon {
   punch_cards         PunchCard[]
   salon_customers     SalonCustomer[]
   salon_products      SalonProduct[]
+  waitlist_entries    WaitlistEntry[]
 
   @@index([owner_id], map: "salons_owner_id_idx")
   @@map("salons")
@@ -110,9 +111,10 @@ model Service {
   price            Decimal
   sale_price       Decimal?
   sale_ends_at     DateTime?
-  duration_minutes Int
-  category         String?
-  is_punchcard     Boolean?      @default(false)
+  duration_minutes      Int
+  category              String?
+  rebook_interval_days  Int?
+  is_punchcard          Boolean?      @default(false)
   punches_count    Int?          @default(5)
   applies_to_service_id String?
   created_at       DateTime?     @default(now())
@@ -143,6 +145,7 @@ model Appointment {
   total_price                Decimal?
   currency                   String?       @default("SEK")
   reminder_sent_at           DateTime?
+  rebook_reminder_sent_at    DateTime?
   stripe_customer_id         String?
   stripe_payment_method_id   String?
   card_guarantee_status      String?       @default("none")
@@ -297,4 +300,28 @@ model SalonProduct {
 
   @@index([salon_id], map: "salon_products_salon_id_idx")
   @@map("salon_products")
+}
+
+model WaitlistEntry {
+  id                    String    @id @default(uuid())
+  salon_id              String
+  service_id            String?
+  service_name          String?
+  customer_name         String
+  customer_email        String
+  customer_phone        String?
+  preferred_date        String?
+  preferred_time_window String    @default("any")
+  status                String    @default("waiting")
+  notified_at           DateTime?
+  booked_appointment_id String?
+  recovered_value       Decimal?
+  created_at            DateTime  @default(now())
+  updated_at            DateTime  @updatedAt
+
+  salon                 Salon     @relation(fields: [salon_id], references: [id], onDelete: Cascade)
+
+  @@index([salon_id, status], map: "waitlist_entries_salon_status_idx")
+  @@index([salon_id, customer_email], map: "waitlist_entries_salon_email_idx")
+  @@map("waitlist_entries")
 }

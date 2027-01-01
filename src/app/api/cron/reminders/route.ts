@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendCustomerReminderEmail } from '@/lib/email';
+import { runSmartRebookSweep } from '@/lib/smart-fill';
 
 export const dynamic = 'force-dynamic';
 
@@ -111,11 +112,20 @@ export async function GET(req: Request) {
             }
         }
 
+        // Also run daily Smart Fill rebook reminder sweep (0 kr extra cron cost)
+        let rebookResult = { sentCount: 0, candidatesFound: 0 };
+        try {
+            rebookResult = await runSmartRebookSweep();
+        } catch (rebookErr) {
+            console.error('[Cron Reminders] Smart Rebook sweep failed:', rebookErr);
+        }
+
         return NextResponse.json({
             success: true,
             checked: appointments.length,
             sent: sentCount,
             failed: failedCount,
+            smartRebook: rebookResult,
         });
     } catch (error: any) {
         console.error('[Cron Reminders] Error:', error);

@@ -1202,3 +1202,105 @@ export const sendCustomerNoShowEmail = async (
     });
 };
 
+export const sendWaitlistSlotOpenedEmail = async (
+    email: string,
+    customerName: string,
+    salonName: string,
+    serviceName: string,
+    dateStr: string,
+    timeStr: string,
+    bookingUrl: string
+) => {
+    const firstName = customerName ? customerName.split(' ')[0] : 'Hej';
+    const htmlContent = `
+        <div style="text-align: center; margin-bottom: 24px;">
+            <p style="font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #C2A26A; font-weight: 700; margin: 0 0 8px 0;">
+                Glowbook Smart Fill · Ledig tid
+            </p>
+            <h1 style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 500; color: #111112; margin: 0;">
+                En tid har precis blivit ledig
+            </h1>
+        </div>
+
+        <p style="font-size: 15px; line-height: 1.7; color: #333330; margin: 0 0 20px 0;">
+            Hej ${firstName}, du står på väntelistan hos <strong>${salonName}</strong> och en lucka har just öppnats:
+        </p>
+
+        <div style="background-color: #111114; color: #FFFFFF; border-radius: 16px; padding: 24px; margin: 20px 0; text-align: center;">
+            <p style="margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 1.8px; color: #DFCA9B; font-weight: 700;">
+                ${salonName}
+            </p>
+            <p style="margin: 10px 0 4px 0; font-size: 22px; font-weight: 700; color: #FFFFFF;">
+                ${dateStr} kl. ${timeStr}
+            </p>
+            <p style="margin: 0; font-size: 14px; color: #C8C8CE;">
+                ${serviceName || 'Valfri behandling'}
+            </p>
+        </div>
+
+        <p style="font-size: 13px; color: #666662; line-height: 1.6; text-align: center; margin: 16px 0 24px 0;">
+            Först till kvarn gäller – klicka nedan för att boka tiden innan någon annan hinner före.
+        </p>
+
+        <div style="text-align: center; margin: 24px 0 12px 0;">
+            <a href="${bookingUrl}" style="display: inline-block; background-color: #C2A26A; color: #0B0B0C; padding: 15px 38px; border-radius: 100px; text-decoration: none; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">
+                Boka den lediga tiden nu
+            </a>
+        </div>
+    `;
+
+    return await sendWithFallback({
+        fromName: salonName ? `${salonName} via Glowbook` : 'Glowbook',
+        to: email,
+        subject: `Ledig tid hos ${salonName}: ${dateStr} kl. ${timeStr}`,
+        html: getHtmlWrapper(htmlContent),
+    });
+};
+
+export const sendRebookReminderEmail = async (
+    email: string,
+    customerName: string,
+    salonName: string,
+    serviceName: string,
+    intervalDays: number,
+    bookingUrl: string
+) => {
+    const firstName = customerName ? customerName.split(' ')[0] : 'Hej';
+    const weeksApprox = Math.max(1, Math.round(intervalDays / 7));
+    const timePhrase = intervalDays % 7 === 0
+        ? `${weeksApprox} ${weeksApprox === 1 ? 'vecka' : 'veckor'}`
+        : `${intervalDays} dagar`;
+
+    const htmlContent = `
+        <div style="text-align: center; margin-bottom: 24px;">
+            <p style="font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #C2A26A; font-weight: 700; margin: 0 0 8px 0;">
+                Personlig påminnelse · ${salonName}
+            </p>
+            <h1 style="font-family: 'Playfair Display', Georgia, serif; font-size: 26px; font-weight: 500; color: #111112; margin: 0;">
+                Dags att boka ditt nästa besök, ${firstName}?
+            </h1>
+        </div>
+
+        <p style="font-size: 15px; line-height: 1.7; color: #333330; margin: 0 0 20px 0;">
+            Det närmar sig nu <strong>${timePhrase}</strong> sedan din senaste <strong>${serviceName}</strong> hos <strong>${salonName}</strong>. För bästa resultat och hållbarhet rekommenderas att säkra din nästa tid i god tid.
+        </p>
+
+        <div style="text-align: center; margin: 28px 0 16px 0;">
+            <a href="${bookingUrl}" style="display: inline-block; background-color: #C2A26A; color: #0B0B0C; padding: 15px 38px; border-radius: 100px; text-decoration: none; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">
+                Säkra din nästa tid
+            </a>
+        </div>
+
+        <p style="font-size: 12px; color: #888884; text-align: center; margin-top: 20px;">
+            Du får detta meddelande eftersom du tidigare besökt ${salonName} via Glowbook.
+        </p>
+    `;
+
+    return await sendWithFallback({
+        fromName: salonName ? `${salonName} via Glowbook` : 'Glowbook',
+        to: email,
+        subject: `Dags för nästa ${serviceName} hos ${salonName}?`,
+        html: getHtmlWrapper(htmlContent),
+    });
+};
+

@@ -269,6 +269,16 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
     const [isBooked, setIsBooked] = useState(false);
     const [successAppointment, setSuccessAppointment] = useState<any>(null);
     const [isBooking, setIsBooking] = useState(false);
+    const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
+    const [waitlistSubmitting, setWaitlistSubmitting] = useState(false);
+    const [waitlistSuccessMsg, setWaitlistSuccessMsg] = useState<string | null>(null);
+    const [waitlistForm, setWaitlistForm] = useState({
+        name: '',
+        email: '',
+        phone: '',
+        preferredDate: '',
+        preferredTimeWindow: 'any' as 'any' | 'morning' | 'afternoon' | 'evening',
+    });
     const [galleryLightbox, setGalleryLightbox] = useState<number | null>(null);
     const [viewingProduct, setViewingProduct] = useState<any | null>(null);
     const modalScrollRef = useRef<HTMLDivElement>(null);
@@ -2044,6 +2054,129 @@ export default function SalonContent({ params }: { params?: { id: string } }) {
                                             hideAppointments={true}
                                             initialScrollHour={10}
                                         />
+
+                                        {/* Glowbook Smart Fill Waitlist Card */}
+                                        <div className="rounded-3xl border border-[#C2A26A]/30 bg-card p-5 sm:p-6 space-y-4">
+                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                <div className="space-y-1">
+                                                    <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-[#C2A26A]">
+                                                        <Clock size={12} /> Glowbook Smart Fill · Väntelista
+                                                    </div>
+                                                    <p className="text-sm font-bold text-foreground">
+                                                        Hittar du ingen tid som passar?
+                                                    </p>
+                                                    <p className="text-xs text-foreground/60">
+                                                        Bevaka avbokningar – vi mejlar dig automatiskt så fort en ledig lucka öppnas hos {salon.name}.
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setWaitlistSuccessMsg(null);
+                                                        setWaitlistForm(prev => ({
+                                                            ...prev,
+                                                            name: prev.name || `${customerInfo.firstName || ''} ${customerInfo.lastName || ''}`.trim(),
+                                                            email: prev.email || customerInfo.email || '',
+                                                            phone: prev.phone || customerInfo.phone || '',
+                                                        }));
+                                                        setIsWaitlistOpen(v => !v);
+                                                    }}
+                                                    className="shrink-0 px-4 py-2.5 rounded-xl bg-[#C2A26A] hover:bg-[#DFCA9B] text-[#0B0B0C] font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+                                                >
+                                                    {isWaitlistOpen ? 'Stäng' : 'Bevaka ledig tid'}
+                                                </button>
+                                            </div>
+
+                                            {waitlistSuccessMsg && (
+                                                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-2">
+                                                    <CheckCircle2 size={16} className="shrink-0" />
+                                                    <span>{waitlistSuccessMsg}</span>
+                                                </div>
+                                            )}
+
+                                            {isWaitlistOpen && !waitlistSuccessMsg && (
+                                                <form
+                                                    onSubmit={async (e) => {
+                                                        e.preventDefault();
+                                                        if (!salon?.id || !waitlistForm.name.trim() || !waitlistForm.email.trim()) return;
+                                                        setWaitlistSubmitting(true);
+                                                        try {
+                                                            const res = await fetch('/api/waitlist', {
+                                                                method: 'POST',
+                                                                headers: { 'Content-Type': 'application/json' },
+                                                                body: JSON.stringify({
+                                                                    salonId: salon.id,
+                                                                    serviceId: selectedService?.id || null,
+                                                                    serviceName: selectedService?.name || null,
+                                                                    customerName: waitlistForm.name.trim(),
+                                                                    customerEmail: waitlistForm.email.trim(),
+                                                                    customerPhone: waitlistForm.phone.trim() || null,
+                                                                    preferredDate: waitlistForm.preferredDate || null,
+                                                                    preferredTimeWindow: waitlistForm.preferredTimeWindow,
+                                                                }),
+                                                            });
+                                                            const json = await res.json();
+                                                            if (!res.ok || !json.success) {
+                                                                alert(json.error || 'Kunde inte spara din bevakning.');
+                                                            } else {
+                                                                setWaitlistSuccessMsg(json.message || 'Du står nu på väntelistan.');
+                                                            }
+                                                        } catch {
+                                                            alert('Ett tekniskt fel uppstod. Försök igen.');
+                                                        } finally {
+                                                            setWaitlistSubmitting(false);
+                                                        }
+                                                    }}
+                                                    className="pt-3 border-t border-border/60 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                                >
+                                                    <input
+                                                        type="text"
+                                                        required
+                                                        placeholder="Ditt namn *"
+                                                        value={waitlistForm.name}
+                                                        onChange={(e) => setWaitlistForm(prev => ({ ...prev, name: e.target.value }))}
+                                                        className="px-4 py-2.5 rounded-xl bg-background border border-border text-xs font-medium text-foreground outline-none focus:border-[#C2A26A]"
+                                                    />
+                                                    <input
+                                                        type="email"
+                                                        required
+                                                        placeholder="Din e-postadress *"
+                                                        value={waitlistForm.email}
+                                                        onChange={(e) => setWaitlistForm(prev => ({ ...prev, email: e.target.value }))}
+                                                        className="px-4 py-2.5 rounded-xl bg-background border border-border text-xs font-medium text-foreground outline-none focus:border-[#C2A26A]"
+                                                    />
+                                                    <input
+                                                        type="date"
+                                                        value={waitlistForm.preferredDate}
+                                                        onChange={(e) => setWaitlistForm(prev => ({ ...prev, preferredDate: e.target.value }))}
+                                                        className="px-4 py-2.5 rounded-xl bg-background border border-border text-xs font-medium text-foreground outline-none focus:border-[#C2A26A]"
+                                                        title="Valfritt önskat datum (lämna tomt för vilken dag som helst)"
+                                                    />
+                                                    <select
+                                                        value={waitlistForm.preferredTimeWindow}
+                                                        onChange={(e) => setWaitlistForm(prev => ({ ...prev, preferredTimeWindow: e.target.value as any }))}
+                                                        className="px-4 py-2.5 rounded-xl bg-background border border-border text-xs font-medium text-foreground outline-none focus:border-[#C2A26A]"
+                                                    >
+                                                        <option value="any">Alla tider på dagen</option>
+                                                        <option value="morning">Förmiddag (före 12:00)</option>
+                                                        <option value="afternoon">Eftermiddag (12:00–17:00)</option>
+                                                        <option value="evening">Kväll (efter 17:00)</option>
+                                                    </select>
+                                                    <div className="sm:col-span-2 flex items-center justify-between gap-3 pt-1">
+                                                        <span className="text-[11px] text-foreground/50">
+                                                            Behandling: <strong className="text-foreground">{selectedService?.name || 'Valfri'}</strong>
+                                                        </span>
+                                                        <button
+                                                            type="submit"
+                                                            disabled={waitlistSubmitting}
+                                                            className="px-5 py-2.5 rounded-xl bg-foreground text-background hover:bg-[#C2A26A] hover:text-[#0B0B0C] font-bold text-xs uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            {waitlistSubmitting ? 'Sparar...' : 'Sätt upp mig på väntelistan'}
+                                                        </button>
+                                                    </div>
+                                                </form>
+                                            )}
+                                        </div>
                                     </div>
                                 ) : (
                                     <div className="max-w-4xl mx-auto py-8 space-y-10">

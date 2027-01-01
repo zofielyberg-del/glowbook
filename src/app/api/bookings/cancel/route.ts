@@ -4,6 +4,7 @@ import { stripe } from '@/lib/stripe';
 import { sendCustomerCancellationEmail, sendProviderCancellationEmail, sendCustomerCancellationByProviderEmail } from '@/lib/email';
 import { emitAvailabilityUpdate } from '@/lib/realtime';
 import { getSession, canManageSalon } from '@/lib/session';
+import { triggerSmartFillForCancelledSlot } from '@/lib/smart-fill';
 
 /**
  * Refunds an online Stripe/Klarna Direct Charge on the salon's connected account
@@ -432,6 +433,21 @@ export async function POST(req: Request) {
         // Emit real‑time update so clients refresh availability
         if (appointment.salon_id) {
             emitAvailabilityUpdate(appointment.salon_id, { salonId: appointment.salon_id });
+
+            // Trigger Glowbook Smart Fill: automatically notify matching waitlist customers about the freed slot
+            try {
+                const smartFillResult = await triggerSmartFillForCancelledSlot({
+                    salonId: appointment.salon_id,
+                    startTime: new Date(appointment.start_time),
+                    serviceName: appointment.service_name,
+                    serviceId: appointment.service_id,
+                });
+                if (smartFillResult.notifiedCount > 0) {
+                    console.log(`[Smart Fill] Notified ${smartFillResult.notifiedCount} waitlist customer(s) for freed slot at salon ${appointment.salon_id}`);
+                }
+            } catch (sfErr) {
+                console.error('[Smart Fill] Non-fatal waitlist notification error:', sfErr);
+            }
         }
 
         const wasRefunded = refundResult.refunded || giftCardRefundResult.refunded;

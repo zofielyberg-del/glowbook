@@ -291,7 +291,12 @@ export async function POST(req: Request) {
                             ? parseFloat(s.sale_price)
                             : ((s.salePrice !== null && s.salePrice !== undefined) ? parseFloat(s.salePrice) : null);
 
-                        const serviceData = {
+                        const parsedRebookDays =
+                            s.rebook_interval_days !== undefined && s.rebook_interval_days !== null && s.rebook_interval_days !== ''
+                                ? parseInt(String(s.rebook_interval_days), 10)
+                                : undefined;
+
+                        const serviceData: any = {
                             salon_id: realSalonId,
                             name: s.name || 'Namnlös tjänst',
                             description: s.description || '',
@@ -300,6 +305,9 @@ export async function POST(req: Request) {
                             sale_ends_at: (s.sale_ends_at || s.saleEndsAt) ? new Date(s.sale_ends_at || s.saleEndsAt) : null,
                             duration_minutes: parseInt(s.duration, 10) || 30,
                             category: s.category || '',
+                            ...(parsedRebookDays !== undefined && !Number.isNaN(parsedRebookDays)
+                                ? { rebook_interval_days: parsedRebookDays > 0 ? parsedRebookDays : null }
+                                : {}),
                         };
 
                         const upserted = sid

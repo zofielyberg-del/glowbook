@@ -19,7 +19,8 @@ import {
     X, 
     ChevronRight,
     ExternalLink,
-    ShieldCheck
+    ShieldCheck,
+    Sparkles
 } from "lucide-react";
 import clsx from "clsx";
 import { motion, AnimatePresence } from "framer-motion";
@@ -74,6 +75,7 @@ export default function ProviderShell({ children }: { children: React.ReactNode 
             group: 'VERKTYG & EKONOMI',
             items: [
                 { name: 'Ekonomi & Utbetalning', href: '/provider/finance', icon: CreditCard, active: isCurrent('/provider/finance') },
+                { name: 'Smart Fill & Väntelista', href: '/provider/smart-fill', icon: Sparkles, active: isCurrent('/provider/smart-fill') },
                 { name: 'Meddelanden & Inkorg', href: '/provider/settings?tab=inbox', icon: MessageSquare, active: isCurrent('/provider/settings', 'inbox') },
                 { name: 'Marknadsföring & Länk', href: '/provider/settings?tab=marketing', icon: Megaphone, active: isCurrent('/provider/settings', 'marketing') },
                 { name: 'Lojalitet & Rewards', href: '/provider/settings?tab=loyalty', icon: Gift, active: isCurrent('/provider/settings', 'loyalty') },
