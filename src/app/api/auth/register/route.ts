@@ -4,6 +4,7 @@ import { hashPassword } from '@/lib/password';
 import { sendCustomerWelcomeEmail } from '@/lib/email';
 import { triggerAccountCreatedReward } from '@/lib/rewards-service';
 import { slugifySalonName } from '@/lib/slug';
+import { setSessionCookie, sanitizeProfile } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
@@ -108,10 +109,18 @@ export async function POST(req: Request) {
             }
         }
 
-        return NextResponse.json({
+        const safeUser = sanitizeProfile(result.profile);
+        const response = NextResponse.json({
             success: true,
-            user: result.profile,
+            user: safeUser,
             salon: result.salon,
+        });
+
+        return setSessionCookie(response, {
+            sub: result.profile.id,
+            email: result.profile.email,
+            role: isProvider ? 'salon_owner' : 'customer',
+            ...(result.salon?.id ? { salonId: result.salon.id } : {}),
         });
     } catch (error) {
         console.error('Registration error:', error);

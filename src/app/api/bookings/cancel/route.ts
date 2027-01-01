@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { stripe } from '@/lib/stripe';
 import { sendCustomerCancellationEmail, sendProviderCancellationEmail, sendCustomerCancellationByProviderEmail } from '@/lib/email';
 import { emitAvailabilityUpdate } from '@/lib/realtime';
+import { getSession, canManageSalon } from '@/lib/session';
 
 /**
  * Refunds an online Stripe/Klarna Direct Charge on the salon's connected account
@@ -224,14 +225,11 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Bokningen är redan avbokad' }, { status: 400 });
         }
 
-        // Cancellation policy window check (Only verified salon owners or admins can bypass)
+        // Cancellation policy window check (Only verified server-side salon owners or admins can bypass)
         let canBypass = false;
-        if (bypassPolicy && providerId) {
-            const profile = await prisma.profile.findUnique({
-                where: { id: providerId },
-                select: { id: true, role: true }
-            });
-            if (profile?.role === 'admin' || (profile && appointment.salon?.owner_id === profile.id)) {
+        if (bypassPolicy) {
+            const session = await getSession(req);
+            if (session && appointment.salon_id && (await canManageSalon(session, appointment.salon_id))) {
                 canBypass = true;
             }
         }

@@ -1,12 +1,28 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { stripe } from '@/lib/stripe';
+import { requireAdmin, sanitizeProfile } from '@/lib/session';
 
 export async function GET(req: Request) {
     try {
+        const auth = await requireAdmin(req);
+        if (auth.error) return auth.error;
+
         const salons = await prisma.salon.findMany({
             include: {
-                owner: true,
+                owner: {
+                    select: {
+                        id: true,
+                        email: true,
+                        role: true,
+                        first_name: true,
+                        last_name: true,
+                        phone: true,
+                        avatar_url: true,
+                        total_points_earned: true,
+                        created_at: true,
+                    },
+                },
                 practitioners: true,
                 services: true,
             },
@@ -14,6 +30,17 @@ export async function GET(req: Request) {
         });
 
         const users = await prisma.profile.findMany({
+            select: {
+                id: true,
+                email: true,
+                role: true,
+                first_name: true,
+                last_name: true,
+                phone: true,
+                avatar_url: true,
+                total_points_earned: true,
+                created_at: true,
+            },
             orderBy: { created_at: 'desc' }
         });
 
@@ -36,6 +63,9 @@ export async function GET(req: Request) {
 // Update a user's role
 export async function PATCH(req: Request) {
     try {
+        const auth = await requireAdmin(req);
+        if (auth.error) return auth.error;
+
         const { userId, role } = await req.json();
         if (!userId || !role) {
             return NextResponse.json({ error: 'userId and role required' }, { status: 400 });
@@ -44,7 +74,7 @@ export async function PATCH(req: Request) {
             where: { id: userId },
             data: { role }
         });
-        return NextResponse.json({ success: true, user: updated });
+        return NextResponse.json({ success: true, user: sanitizeProfile(updated) });
     } catch (error: any) {
         console.error('Admin PATCH Error:', error);
         return NextResponse.json({ error: error.message }, { status: 500 });
@@ -54,6 +84,9 @@ export async function PATCH(req: Request) {
 // Delete a user or salon
 export async function DELETE(req: Request) {
     try {
+        const auth = await requireAdmin(req);
+        if (auth.error) return auth.error;
+
         const { userId, salonId } = await req.json();
         
         if (userId) {

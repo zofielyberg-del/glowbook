@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { sendCustomerRescheduleEmail, sendProviderBookingNotification } from '@/lib/email';
 import { emitAvailabilityUpdate } from '@/lib/realtime';
 import { getStockholmDate } from '@/lib/date';
+import { getSession, canManageSalon } from '@/lib/session';
 export async function POST(req: Request) {
     try {
         const { appointmentId, newDate, newStartTime, newStartTimeUtc, bypassPolicy, providerId } = await req.json();
@@ -33,14 +34,11 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Bokningen är redan avbokad eller slutförd och kan inte ombokas.' }, { status: 400 });
         }
 
-        // Cancellation policy window check (Only verified salon owners or admins can bypass)
+        // Cancellation policy window check (Only verified server-side salon owners or admins can bypass)
         let canBypass = false;
-        if (bypassPolicy && providerId) {
-            const profile = await prisma.profile.findUnique({
-                where: { id: providerId },
-                select: { id: true, role: true }
-            });
-            if (profile?.role === 'admin' || (profile && appointment.salon?.owner_id === profile.id)) {
+        if (bypassPolicy) {
+            const session = await getSession(req);
+            if (session && appointment.salon_id && (await canManageSalon(session, appointment.salon_id))) {
                 canBypass = true;
             }
         }
@@ -68,11 +66,14 @@ export async function POST(req: Request) {
         }
         const endDateTime = new Date(startDateTime.getTime() + duration * 60000);
 
-        // 2 & 3. Atomic check and update
+        // 2 & 3. Atomic check with PostgreSQL advisory lock and update
         let updated;
         try {
             updated = await prisma.$transaction(async (tx) => {
                 if (appointment.salon_id) {
+                    const lockKey = `glowbook_slot:${appointment.salon_id}:${newDate}`;
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
                     const overlap = await tx.appointment.findFirst({
                         where: {
                             salon_id: appointment.salon_id,

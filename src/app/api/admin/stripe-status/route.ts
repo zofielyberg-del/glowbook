@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { prisma } from '@/lib/prisma';
+import { requireAdmin } from '@/lib/session';
 
 export async function GET(req: Request) {
     try {
+        const auth = await requireAdmin(req);
+        if (auth.error) return auth.error;
+
         const { searchParams } = new URL(req.url);
         const salonId = searchParams.get('salonId') || '8d63f8fb-7922-4236-a038-67082058938a';
 

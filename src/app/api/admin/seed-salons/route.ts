@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
+import { requireAdmin } from '@/lib/session';
 
 const SALON_NAMES = [
     "Nordic Glow", "Stureplans Skönhet", "Serenity Spa", "Lumière Estetik", 
@@ -10,6 +11,9 @@ const SALON_NAMES = [
 
 export async function POST(req: Request) {
     try {
+        const auth = await requireAdmin(req);
+        if (auth.error) return auth.error;
+
         const hashedPassword = hashPassword('Glowbook123!');
         const seededSalons = [];
 

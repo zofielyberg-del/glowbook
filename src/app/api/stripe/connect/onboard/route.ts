@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { prisma } from '@/lib/prisma';
+import { requireSalonAccess } from '@/lib/session';
 
 function resolveStripeCountryAndPhone(rawCountry?: string | null, rawPhone?: string | null) {
     const upper = (rawCountry || '').trim().toUpperCase();
@@ -75,6 +76,9 @@ export async function POST(req: Request) {
         if (!salonId) {
             return NextResponse.json({ error: 'Salon ID is required' }, { status: 400 });
         }
+
+        const auth = await requireSalonAccess(salonId, req);
+        if (auth.error) return auth.error;
 
         // 1. Get Salon from DB
         const salon = await prisma.salon.findUnique({

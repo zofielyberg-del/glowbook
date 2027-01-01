@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword, hashPassword } from '@/lib/password';
+import { requireAuth } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
+        const auth = await requireAuth(req);
+        if (auth.error) return auth.error;
+        const { session } = auth;
+
         const { email, userId, currentPassword, newPassword } = await req.json();
 
         if ((!email && !userId) || !newPassword) {
@@ -28,6 +33,10 @@ export async function POST(req: Request) {
 
         if (!profile) {
             return NextResponse.json({ error: 'Användarkontot hittades inte' }, { status: 404 });
+        }
+
+        if (session.role !== 'admin' && session.sub !== profile.id) {
+            return NextResponse.json({ error: 'Åtkomst nekad.' }, { status: 403 });
         }
 
         if (profile.password_hash) {

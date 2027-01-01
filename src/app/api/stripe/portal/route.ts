@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { prisma } from '@/lib/prisma';
+import { requireSalonAccess } from '@/lib/session';
 import {
     calculateMembershipPrice,
     getConfiguredStripePriceId,
@@ -16,6 +17,9 @@ export async function POST(req: Request) {
         if (!salonId) {
             return NextResponse.json({ error: 'salonId required' }, { status: 400 });
         }
+
+        const auth = await requireSalonAccess(salonId, req);
+        if (auth.error) return auth.error;
 
         const salon = await prisma.salon.findUnique({
             where: { id: salonId },

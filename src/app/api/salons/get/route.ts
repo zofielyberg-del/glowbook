@@ -1,19 +1,18 @@
-
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { slugifySalonName } from '@/lib/slug';
-
+import { getSession, canManageSalon } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+
+const PRIVATE_AVAILABILITY_TYPES = new Set(['hidden_customers', 'manual_customers', 'verification']);
 
 export async function GET(req: Request) {
     try {
         const { searchParams } = new URL(req.url);
         const id = searchParams.get('id');
         const slug = searchParams.get('slug');
-
-        console.log(`[API] Fetching salon - ID: ${id}, Slug: ${slug}`);
 
         if (!id && !slug) {
             return NextResponse.json({ error: 'ID or Slug is required' }, { status: 400 });
@@ -35,11 +34,24 @@ export async function GET(req: Request) {
         const includeClause = {
             practitioners: true,
             services: true,
-            owner: true,
+            salon_products: {
+                where: { is_active: true },
+                orderBy: { created_at: 'asc' as const },
+            },
+            owner: {
+                select: {
+                    id: true,
+                    email: true,
+                    first_name: true,
+                    last_name: true,
+                    phone: true,
+                    role: true,
+                },
+            },
             appointments: {
                 where: {
                     status: { not: 'cancelled' },
-                    start_time: { gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) } // Last 180 days + future (covers full financial history)
+                    start_time: { gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) }
                 }
             }
         };
@@ -68,24 +80,69 @@ export async function GET(req: Request) {
             return NextResponse.json({ error: 'Salon not found' }, { status: 404 });
         }
 
+        const session = await getSession(req);
+        const isAuthorizedManager = await canManageSalon(session, salon.id);
+
         const totalAppointments = await prisma.appointment.count({
             where: { salon_id: salon.id }
         });
 
         const availabilityArr: any[] = Array.isArray(salon.availability) ? salon.availability : [];
-        const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
-        const productsList = (prodBlock as any)?.list || [];
+        const publicSafeAvailability = isAuthorizedManager
+            ? availabilityArr
+            : availabilityArr.filter((a: any) => !a || !PRIVATE_AVAILABILITY_TYPES.has(a.type));
+
+        // Prefer relational SalonProduct rows; fall back cleanly to legacy availability JSON block
+        let productsList: any[] = [];
+        if (salon.salon_products && salon.salon_products.length > 0) {
+            productsList = salon.salon_products.map(p => ({
+                id: p.id,
+                name: p.name,
+                brand: p.brand || '',
+                category: p.category || '',
+                price: Number(p.price) || 0,
+                stock: p.stock ?? 0,
+                description: p.description || '',
+                recommendation: p.recommendation || '',
+                ingredients: p.ingredients || '',
+                image: p.image_url || '',
+                image_url: p.image_url || '',
+                productUrl: p.product_url || '',
+                product_url: p.product_url || '',
+            }));
+        } else {
+            const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
+            productsList = (prodBlock as any)?.list || [];
+        }
+
+        // Only expose customer PII in appointments to authenticated salon owners or admins
+        const safeAppointments = isAuthorizedManager
+            ? salon.appointments
+            : (salon.appointments || []).map(apt => ({
+                id: apt.id,
+                salon_id: apt.salon_id,
+                service_id: apt.service_id,
+                practitioner_id: apt.practitioner_id,
+                start_time: apt.start_time,
+                end_time: apt.end_time,
+                booking_date: apt.booking_date,
+                status: apt.status,
+            }));
+
+        const { salon_products: _sp, ...salonBase } = salon;
 
         return NextResponse.json({
             success: true,
             salon: {
-                ...salon,
+                ...salonBase,
+                availability: publicSafeAvailability,
+                appointments: safeAppointments,
                 products: productsList,
                 addons: productsList,
                 hasAppointments: totalAppointments > 0,
                 firstName: salon.owner?.first_name || '',
                 lastName: salon.owner?.last_name || '',
-                email: salon.owner?.email || '',
+                email: isAuthorizedManager ? (salon.owner?.email || '') : '',
                 phone: salon.owner?.phone || '',
                 profileImage: salon.logo_url,
                 backgroundImage: salon.banner_url,
@@ -96,11 +153,11 @@ export async function GET(req: Request) {
                 onboardingProgress: salon.onboarding_progress || null,
                 practitioners: (salon.practitioners || []).map(p => ({
                     ...p,
-                    image: p.image_url // Map database image_url to frontend image
+                    image: p.image_url
                 })),
                 services: (salon.services || []).map(s => ({
                     ...s,
-                    duration: s.duration_minutes // Map duration_minutes to duration for UI
+                    duration: s.duration_minutes
                 }))
             }
         }, {

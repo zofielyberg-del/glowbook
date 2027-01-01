@@ -80,41 +80,83 @@ export async function POST(req: Request) {
             }
         });
 
-        // Automatically decrement product inventory stock in database
-        const availabilityArr = Array.isArray(salon.availability) ? (salon.availability as any[]) : [];
-        const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
+        // Automatically decrement product inventory stock (prefer relational SalonProduct table, fall back to legacy JSON)
         let updatedProductsList: any[] = [];
+        const dbProducts = await prisma.salonProduct.findMany({
+            where: { salon_id: salon.id, is_active: true },
+            orderBy: { created_at: 'asc' },
+        });
 
-        if (prodBlock && Array.isArray(prodBlock.list)) {
-            let stockUpdated = false;
-            updatedProductsList = prodBlock.list.map((prod: any) => {
-                const boughtItem = items.find((it: any) => 
-                    (it.id && String(it.id) === String(prod.id)) || 
-                    (it.name && it.name.trim().toLowerCase() === (prod.name || '').trim().toLowerCase())
+        if (dbProducts.length > 0) {
+            for (const prod of dbProducts) {
+                const boughtItem = items.find((it: any) =>
+                    (it.id && String(it.id) === String(prod.id)) ||
+                    (it.name && it.name.trim().toLowerCase() === prod.name.trim().toLowerCase())
                 );
+                let nextStock = prod.stock;
                 if (boughtItem) {
                     const qty = Math.max(1, Number(boughtItem.quantity) || 1);
-                    const currentStock = typeof prod.stock === 'number' ? prod.stock : (parseInt(prod.stock, 10) || 0);
-                    const newStock = Math.max(0, currentStock - qty);
-                    stockUpdated = true;
-                    return { ...prod, stock: newStock };
+                    nextStock = Math.max(0, (prod.stock ?? 0) - qty);
+                    try {
+                        await prisma.salonProduct.update({
+                            where: { id: prod.id },
+                            data: { stock: nextStock },
+                        });
+                    } catch (stockErr) {
+                        console.error('Failed updating SalonProduct stock in DB:', stockErr);
+                    }
                 }
-                return prod;
-            });
+                updatedProductsList.push({
+                    id: prod.id,
+                    name: prod.name,
+                    brand: prod.brand || '',
+                    category: prod.category || '',
+                    price: Number(prod.price) || 0,
+                    stock: nextStock,
+                    description: prod.description || '',
+                    recommendation: prod.recommendation || '',
+                    ingredients: prod.ingredients || '',
+                    image: prod.image_url || '',
+                    image_url: prod.image_url || '',
+                    productUrl: prod.product_url || '',
+                    product_url: prod.product_url || '',
+                });
+            }
+        } else {
+            const availabilityArr = Array.isArray(salon.availability) ? (salon.availability as any[]) : [];
+            const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
 
-            if (stockUpdated) {
-                const filteredAvail = availabilityArr.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
-                const finalAvailability = [
-                    ...filteredAvail,
-                    { type: 'products', list: updatedProductsList }
-                ];
-                try {
-                    await prisma.salon.update({
-                        where: { id: salon.id },
-                        data: { availability: finalAvailability }
-                    });
-                } catch (stockErr) {
-                    console.error('Failed updating product stock in DB:', stockErr);
+            if (prodBlock && Array.isArray(prodBlock.list)) {
+                let stockUpdated = false;
+                updatedProductsList = prodBlock.list.map((prod: any) => {
+                    const boughtItem = items.find((it: any) =>
+                        (it.id && String(it.id) === String(prod.id)) ||
+                        (it.name && it.name.trim().toLowerCase() === (prod.name || '').trim().toLowerCase())
+                    );
+                    if (boughtItem) {
+                        const qty = Math.max(1, Number(boughtItem.quantity) || 1);
+                        const currentStock = typeof prod.stock === 'number' ? prod.stock : (parseInt(prod.stock, 10) || 0);
+                        const newStock = Math.max(0, currentStock - qty);
+                        stockUpdated = true;
+                        return { ...prod, stock: newStock };
+                    }
+                    return prod;
+                });
+
+                if (stockUpdated) {
+                    const filteredAvail = availabilityArr.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
+                    const finalAvailability = [
+                        ...filteredAvail,
+                        { type: 'products', list: updatedProductsList }
+                    ];
+                    try {
+                        await prisma.salon.update({
+                            where: { id: salon.id },
+                            data: { availability: finalAvailability }
+                        });
+                    } catch (stockErr) {
+                        console.error('Failed updating product stock in DB:', stockErr);
+                    }
                 }
             }
         }

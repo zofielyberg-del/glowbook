@@ -186,12 +186,29 @@ export default function AdminDashboard() {
         loadData();
     }, []);
 
-    const handleLogin = (e: React.FormEvent) => {
+    const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         const mail = loginEmail.trim().toLowerCase();
-        
-        // Tillåt inloggning för Zofie direkt med email
-        if (mail === 'zofielyberg@gmail.com' || mail === 'info@glowbook.se' || (mail === 'bibizola33' && adminPassword.trim() === 'Recovery666')) {
+        const pwd = adminPassword.trim();
+
+        if (!mail || !pwd) {
+            alert('Ange både e-postadress och lösenord.');
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/auth/admin-login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: mail, password: pwd }),
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data.success) {
+                alert(data.error || 'Åtkomst nekad.');
+                return;
+            }
+
             for (const storage of [sessionStorage, localStorage]) {
                 try {
                     const rawSalon = storage.getItem('glowbook_salon');
@@ -200,13 +217,13 @@ export default function AdminDashboard() {
                     }
                 } catch {}
             }
-            const adminPayload = JSON.stringify({ email: mail, role: 'admin' });
+            const adminPayload = JSON.stringify(data.admin || { email: mail, role: 'admin' });
             sessionStorage.setItem('glowbook_admin', adminPayload);
             localStorage.removeItem('glowbook_admin');
             window.dispatchEvent(new Event('glowbook_update'));
             window.location.reload();
-        } else {
-            alert('Åtkomst nekad. Din e-post är inte registrerad som administratör.');
+        } catch {
+            alert('Kunde inte nå inloggningsservern. Försök igen.');
         }
     };
 
@@ -468,9 +485,10 @@ export default function AdminDashboard() {
                         />
                         <input
                             type="password"
+                            required
                             value={adminPassword}
                             onChange={(e) => setAdminPassword(e.target.value)}
-                            placeholder="Lösenord (Valfritt för ägare)"
+                            placeholder="Lösenord"
                             className="w-full px-6 py-4 rounded-2xl bg-foreground/5 border border-border focus:border-champagne-500 focus:ring-4 focus:ring-champagne-500/10 outline-none transition-all font-medium text-foreground"
                         />
                         <button
@@ -604,6 +622,8 @@ export default function AdminDashboard() {
                     <button 
                         onClick={() => {
                             sessionStorage.removeItem('glowbook_admin');
+                            localStorage.removeItem('glowbook_admin');
+                            fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
                             window.dispatchEvent(new Event('glowbook_update'));
                         }} 
                         className="w-full py-4 text-xs font-bold text-white/30 hover:text-white transition-colors flex items-center justify-center gap-2 bg-white/5 rounded-xl"

@@ -74,6 +74,8 @@ model Salon {
   owner               Profile?           @relation("SalonOwner", fields: [owner_id], references: [id])
   services            Service[]
   punch_cards         PunchCard[]
+  salon_customers     SalonCustomer[]
+  salon_products      SalonProduct[]
 
   @@index([owner_id], map: "salons_owner_id_idx")
   @@map("salons")
@@ -239,4 +241,49 @@ model UserRewardsLedger {
   @@index([user_id], map: "user_rewards_ledger_user_id_idx")
   @@index([salon_id], map: "user_rewards_ledger_salon_id_idx")
   @@map("user_rewards_ledger")
+}
+
+model SalonCustomer {
+  id          String   @id @default(uuid())
+  salon_id    String
+  profile_id  String?
+  first_name  String
+  last_name   String?
+  email       String?
+  phone       String?
+  notes       String?  @db.Text
+  allergies   String?  @db.Text
+  is_hidden   Boolean  @default(false)
+  source      String   @default("manual")
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  salon       Salon    @relation(fields: [salon_id], references: [id], onDelete: Cascade)
+
+  @@index([salon_id], map: "salon_customers_salon_id_idx")
+  @@index([salon_id, email], map: "salon_customers_salon_email_idx")
+  @@map("salon_customers")
+}
+
+model SalonProduct {
+  id             String   @id @default(uuid())
+  salon_id       String
+  name           String
+  brand          String?
+  category       String?
+  price          Decimal  @default(0)
+  stock          Int      @default(0)
+  description    String?  @db.Text
+  recommendation String?  @db.Text
+  ingredients    String?  @db.Text
+  image_url      String?  @db.Text
+  product_url    String?  @db.Text
+  is_active      Boolean  @default(true)
+  created_at     DateTime @default(now())
+  updated_at     DateTime @updatedAt
+
+  salon          Salon    @relation(fields: [salon_id], references: [id], onDelete: Cascade)
+
+  @@index([salon_id], map: "salon_products_salon_id_idx")
+  @@map("salon_products")
 }

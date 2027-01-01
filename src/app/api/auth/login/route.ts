@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword } from '@/lib/password';
+import { setSessionCookie } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
@@ -84,7 +85,7 @@ export async function POST(req: Request) {
             }
         }
 
-        return NextResponse.json({
+        const response = NextResponse.json({
             success: true,
             user: {
                 id: profile.id,
@@ -96,6 +97,20 @@ export async function POST(req: Request) {
                 points: profile.total_points_earned || 0,
             },
             salon: salonData,
+        });
+
+        const sessionRole =
+            profile.role === 'admin'
+                ? 'admin'
+                : isProvider
+                    ? 'salon_owner'
+                    : 'customer';
+
+        return setSessionCookie(response, {
+            sub: profile.id,
+            email: profile.email,
+            role: sessionRole,
+            ...(salonData?.id ? { salonId: salonData.id } : {}),
         });
 
     } catch (error: any) {

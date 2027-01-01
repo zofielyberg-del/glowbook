@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { stripe } from '@/lib/stripe';
+import { requireAuth, clearSessionCookie } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
+        const auth = await requireAuth(req);
+        if (auth.error) return auth.error;
+        const { session } = auth;
+
         const { salonId, email, userId } = await req.json();
 
         if (!salonId && !email && !userId) {
@@ -38,6 +43,15 @@ export async function POST(req: Request) {
 
         if (!salon && !profile) {
             return NextResponse.json({ error: 'Konto hittades inte' }, { status: 404 });
+        }
+
+        // Verify ownership unless caller is admin
+        if (session.role !== 'admin') {
+            const ownsProfile = profile && profile.id === session.sub;
+            const ownsSalon = salon && (salon.owner_id === session.sub || session.salonId === salon.id);
+            if (!ownsProfile && !ownsSalon) {
+                return NextResponse.json({ error: 'Åtkomst nekad. Du kan endast radera ditt eget konto.' }, { status: 403 });
+            }
         }
 
         // 1. Cancel any active or trialing Stripe subscriptions immediately by subscription ID
@@ -106,7 +120,11 @@ export async function POST(req: Request) {
             }
         });
 
-        return NextResponse.json({ success: true });
+        const response = NextResponse.json({ success: true });
+        if (session.role !== 'admin' || profile?.id === session.sub) {
+            return clearSessionCookie(response);
+        }
+        return response;
     } catch (error: any) {
         console.error('[Delete Account] Error:', error);
         return NextResponse.json({ error: error.message || 'Kunde inte ta bort kontot' }, { status: 500 });

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendGiftCardEmail } from '@/lib/email';
+import { requireAdmin } from '@/lib/session';
 
 function generateCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -10,6 +11,9 @@ function generateCode() {
 }
 
 export async function GET(request: Request) {
+    const auth = await requireAdmin(request);
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(request.url);
     const email = searchParams.get('email');
 

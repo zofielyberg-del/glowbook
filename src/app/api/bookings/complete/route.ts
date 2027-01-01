@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendCustomerFeedbackRequestEmail } from '@/lib/email';
 import { triggerBookingCompletedReward } from '@/lib/rewards-service';
+import { requireSalonAccess } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
@@ -21,6 +22,11 @@ export async function POST(req: Request) {
 
         if (!appointment) {
             return NextResponse.json({ error: 'Bokningen hittades inte.' }, { status: 404 });
+        }
+
+        if (appointment.salon_id) {
+            const auth = await requireSalonAccess(appointment.salon_id, req);
+            if (auth.error) return auth.error;
         }
 
         // 2. Update status in database to 'completed'

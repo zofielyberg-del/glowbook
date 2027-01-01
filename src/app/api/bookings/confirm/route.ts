@@ -223,13 +223,17 @@ export async function POST(req: Request) {
         };
         let redeemedGiftCard = null as RedeemedGiftCardInfo | null;
 
-        // 3. Insert appointment (plus atomic giftcard / loyalty deduction for direct bookings)
+        // 3. Insert appointment (plus atomic PostgreSQL lock, giftcard / loyalty deduction for direct bookings)
         let appointment;
         try {
             appointment = await prisma.$transaction(async (tx) => {
                 let assignedPractitionerId = requestedPid !== 'any' && requestedPid !== 'owner' ? requestedPid : undefined;
 
                 if (sid) {
+                    // Transaction-scoped advisory lock per salon+date eliminates concurrent double-booking race conditions
+                    const lockKey = `glowbook_slot:${sid}:${date}`;
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
                     if (assignedPractitionerId) {
                         const overlap = await tx.appointment.findFirst({
                             where: {
@@ -388,39 +392,62 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Failed to create appointment' }, { status: 500 });
         }
 
-        // Decrement product inventory stock if products were added to this booking
+        // Decrement product inventory stock (prefer relational SalonProduct table, fall back to legacy JSON)
         if (Array.isArray(addedProducts) && addedProducts.length > 0 && sid) {
             try {
-                const s = await prisma.salon.findUnique({
-                    where: { id: sid },
-                    select: { availability: true }
+                const dbProducts = await prisma.salonProduct.findMany({
+                    where: { salon_id: sid, is_active: true },
+                    select: { id: true, name: true, stock: true },
                 });
-                const availabilityArr = Array.isArray(s?.availability) ? (s.availability as any[]) : [];
-                const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
-                if (prodBlock && Array.isArray(prodBlock.list)) {
-                    let stockUpdated = false;
-                    const updatedProducts = prodBlock.list.map((prod: any) => {
-                        const bought = addedProducts.find((it: any) => 
-                            (it.id && String(it.id) === String(prod.id)) ||
-                            (it.name && it.name.trim().toLowerCase() === (prod.name || '').trim().toLowerCase())
+
+                if (dbProducts.length > 0) {
+                    for (const bought of addedProducts) {
+                        const match = dbProducts.find(
+                            (p) =>
+                                (bought.id && String(bought.id) === String(p.id)) ||
+                                (bought.name && bought.name.trim().toLowerCase() === p.name.trim().toLowerCase())
                         );
-                        if (bought) {
+                        if (match) {
                             const qty = Math.max(1, Number(bought.quantity) || 1);
-                            const currentStock = typeof prod.stock === 'number' ? prod.stock : (parseInt(prod.stock, 10) || 0);
-                            const newStock = Math.max(0, currentStock - qty);
-                            stockUpdated = true;
-                            return { ...prod, stock: newStock };
+                            const nextStock = Math.max(0, (match.stock ?? 0) - qty);
+                            await prisma.salonProduct.update({
+                                where: { id: match.id },
+                                data: { stock: nextStock },
+                            });
                         }
-                        return prod;
+                    }
+                } else {
+                    const s = await prisma.salon.findUnique({
+                        where: { id: sid },
+                        select: { availability: true }
                     });
-                    if (stockUpdated) {
-                        const filteredAvail = availabilityArr.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
-                        await prisma.salon.update({
-                            where: { id: sid },
-                            data: {
-                                availability: [...filteredAvail, { type: 'products', list: updatedProducts }]
+                    const availabilityArr = Array.isArray(s?.availability) ? (s.availability as any[]) : [];
+                    const prodBlock = availabilityArr.find((a: any) => a && (a.type === 'products' || a.type === 'addons'));
+                    if (prodBlock && Array.isArray(prodBlock.list)) {
+                        let stockUpdated = false;
+                        const updatedProducts = prodBlock.list.map((prod: any) => {
+                            const bought = addedProducts.find((it: any) =>
+                                (it.id && String(it.id) === String(prod.id)) ||
+                                (it.name && it.name.trim().toLowerCase() === (prod.name || '').trim().toLowerCase())
+                            );
+                            if (bought) {
+                                const qty = Math.max(1, Number(bought.quantity) || 1);
+                                const currentStock = typeof prod.stock === 'number' ? prod.stock : (parseInt(prod.stock, 10) || 0);
+                                const newStock = Math.max(0, currentStock - qty);
+                                stockUpdated = true;
+                                return { ...prod, stock: newStock };
                             }
+                            return prod;
                         });
+                        if (stockUpdated) {
+                            const filteredAvail = availabilityArr.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
+                            await prisma.salon.update({
+                                where: { id: sid },
+                                data: {
+                                    availability: [...filteredAvail, { type: 'products', list: updatedProducts }]
+                                }
+                            });
+                        }
                     }
                 }
             } catch (pErr) {

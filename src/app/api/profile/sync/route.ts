@@ -1,40 +1,41 @@
-
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireAuth, sanitizeProfile } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
-        const { email, firstName, lastName, phone, role } = await req.json();
+        const auth = await requireAuth(req);
+        if (auth.error) return auth.error;
+        const { session } = auth;
 
-        if (!email) {
+        const { email, firstName, lastName, phone } = await req.json();
+
+        const normalizedEmail = String(email || session.email || '').trim().toLowerCase();
+        if (!normalizedEmail) {
             return NextResponse.json({ error: 'Email is required' }, { status: 400 });
         }
 
-        let profile;
-        try {
-            profile = await prisma.profile.upsert({
-                where: { email },
-                update: {
-                    first_name: firstName,
-                    last_name: lastName,
-                    phone,
-                    role: role || 'customer'
-                },
-                create: {
-                    email,
-                    first_name: firstName,
-                    last_name: lastName,
-                    phone,
-                    role: role || 'customer'
-                }
-            });
-        } catch (error) {
-            console.error('Profile sync error:', error);
-            return NextResponse.json({ error: 'Failed to sync profile' }, { status: 500 });
+        if (session.role !== 'admin' && normalizedEmail !== session.email.toLowerCase()) {
+            return NextResponse.json({ error: 'Åtkomst nekad.' }, { status: 403 });
         }
 
-        return NextResponse.json({ success: true, profile });
+        const profile = await prisma.profile.upsert({
+            where: { email: normalizedEmail },
+            update: {
+                ...(firstName !== undefined ? { first_name: firstName } : {}),
+                ...(lastName !== undefined ? { last_name: lastName } : {}),
+                ...(phone !== undefined ? { phone } : {}),
+            },
+            create: {
+                email: normalizedEmail,
+                first_name: firstName || null,
+                last_name: lastName || null,
+                phone: phone || null,
+                role: 'customer',
+            },
+        });
 
+        return NextResponse.json({ success: true, profile: sanitizeProfile(profile) });
     } catch (error) {
         console.error('Sync error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
@@ -9,6 +8,15 @@ interface AuthState {
     user: any | null;
     role: Role;
     isLoading: boolean;
+}
+
+function clearClientAuthStorage() {
+    sessionStorage.removeItem('glowbook_admin');
+    sessionStorage.removeItem('glowbook_salon');
+    sessionStorage.removeItem('glowbook_customer');
+    localStorage.removeItem('glowbook_admin');
+    localStorage.removeItem('glowbook_salon');
+    localStorage.removeItem('glowbook_customer');
 }
 
 export function useAuth() {
@@ -23,19 +31,47 @@ export function useAuth() {
         const salonDataString = sessionStorage.getItem('glowbook_salon') || localStorage.getItem('glowbook_salon');
         const customerData = sessionStorage.getItem('glowbook_customer') || localStorage.getItem('glowbook_customer');
 
-        if (adminData && (!salonDataString || !JSON.parse(salonDataString).isImpersonated)) {
-            const parsedAdmin = JSON.parse(adminData);
-            setState(prev => {
-                if (prev.user && prev.user.id === parsedAdmin.id && JSON.stringify(prev.user) === JSON.stringify(parsedAdmin)) {
-                    return prev;
-                }
-                return { user: parsedAdmin, role: 'admin', isLoading: false };
-            });
-        } else if (salonDataString) {
-            let data = JSON.parse(salonDataString);
+        let parsedSalon: any = null;
+        if (salonDataString) {
+            try {
+                parsedSalon = JSON.parse(salonDataString);
+            } catch {
+                sessionStorage.removeItem('glowbook_salon');
+                localStorage.removeItem('glowbook_salon');
+            }
+        }
+
+        if (adminData && (!parsedSalon || !parsedSalon.isImpersonated)) {
+            try {
+                const parsedAdmin = JSON.parse(adminData);
+                setState(prev => {
+                    if (prev.user && prev.user.id === parsedAdmin.id && JSON.stringify(prev.user) === JSON.stringify(parsedAdmin)) {
+                        return prev;
+                    }
+                    return { user: parsedAdmin, role: 'admin', isLoading: false };
+                });
+
+                // Verify server-side HttpOnly admin session cookie
+                fetch('/api/auth/session', { cache: 'no-store' })
+                    .then(res => res.json())
+                    .then(result => {
+                        if (!result.authenticated || result.session?.role !== 'admin') {
+                            sessionStorage.removeItem('glowbook_admin');
+                            localStorage.removeItem('glowbook_admin');
+                            setState({ user: null, role: 'guest', isLoading: false });
+                        }
+                    })
+                    .catch(() => {});
+            } catch {
+                sessionStorage.removeItem('glowbook_admin');
+                localStorage.removeItem('glowbook_admin');
+                setState({ user: null, role: 'guest', isLoading: false });
+            }
+        } else if (parsedSalon) {
+            const data = parsedSalon;
             const role: Role = data.role === 'practitioner' ? 'practitioner' : 'salon_owner';
 
-            // ⚡️ Instant render: Set the state immediately using local sessionStorage data
+            // Instant render using cached salon state
             setState(prev => {
                 if (prev.user && prev.user.id === data.id && JSON.stringify(prev.user) === JSON.stringify(data)) {
                     return prev;
@@ -43,32 +79,47 @@ export function useAuth() {
                 return { user: data, role, isLoading: false };
             });
 
-            // 🔄 Background Sync: Refresh data from server without blocking the UI
+            // Verify server-side HttpOnly session cookie (keep onboarding drafts intact)
+            const isOnboardingDraft =
+                typeof window !== 'undefined' && window.location.pathname.startsWith('/onboarding');
+
+            if (!isOnboardingDraft) {
+                fetch('/api/auth/session', { cache: 'no-store' })
+                    .then(res => res.json())
+                    .then(result => {
+                        if (!result.authenticated) {
+                            sessionStorage.removeItem('glowbook_salon');
+                            localStorage.removeItem('glowbook_salon');
+                            setState({ user: null, role: 'guest', isLoading: false });
+                        }
+                    })
+                    .catch(() => {});
+            }
+
+            // Background Sync: Refresh salon data from server without blocking the UI
             if (data.id && data.id.length > 20) {
                 const lastMutation = localStorage.getItem('glowbook_last_mutation') || sessionStorage.getItem('glowbook_last_mutation');
                 const isRecentMutation = lastMutation && (Date.now() - Number(lastMutation) < 4000);
                 if (isRecentMutation) {
-                    console.log('[useAuth] Recent local mutation detected. Skipping background sync fetch.');
                     return;
                 }
 
-                fetch(`/api/salons/get?id=${data.id}&_t=${Date.now()}`)
+                fetch(`/api/salons/get?id=${data.id}&_t=${Date.now()}`, { cache: 'no-store' })
                     .then(res => res.json())
                     .then(serverResult => {
                         if (serverResult.success) {
                             const currentSaved = sessionStorage.getItem('glowbook_salon') || localStorage.getItem('glowbook_salon');
                             if (!currentSaved) {
-                                console.log('[useAuth] User logged out during sync. Aborting state update.');
                                 return;
                             }
                             const currentData = JSON.parse(currentSaved);
-                            const lastMutation = localStorage.getItem('glowbook_last_mutation') || sessionStorage.getItem('glowbook_last_mutation');
-                            const isRecentMutation = lastMutation && (Date.now() - Number(lastMutation) < 4000);
-                            const refreshedData = { 
-                                ...currentData, 
+                            const latestMutation = localStorage.getItem('glowbook_last_mutation') || sessionStorage.getItem('glowbook_last_mutation');
+                            const recentMut = latestMutation && (Date.now() - Number(latestMutation) < 4000);
+                            const refreshedData = {
+                                ...currentData,
                                 ...serverResult.salon,
-                                availability: isRecentMutation 
-                                    ? currentData.availability 
+                                availability: recentMut
+                                    ? currentData.availability
                                     : (serverResult.salon.availability || currentData.availability)
                             };
                             sessionStorage.setItem('glowbook_salon', JSON.stringify(refreshedData));
@@ -95,29 +146,72 @@ export function useAuth() {
                     });
             }
         } else if (customerData) {
-            const data = JSON.parse(customerData);
-            
-            // ⚡️ Instant render for customers
-            setState(prev => {
-                if (prev.user && prev.user.id === data.id && JSON.stringify(prev.user) === JSON.stringify(data)) {
-                    return prev;
-                }
-                return { user: data, role: 'customer', isLoading: false };
-            });
-            
-            // 🔄 Background verify
-            if (data.id && data.id.length > 20) {
-                fetch(`/api/auth/verify?id=${data.id}`)
+            try {
+                const data = JSON.parse(customerData);
+
+                setState(prev => {
+                    if (prev.user && prev.user.id === data.id && JSON.stringify(prev.user) === JSON.stringify(data)) {
+                        return prev;
+                    }
+                    return { user: data, role: 'customer', isLoading: false };
+                });
+
+                fetch('/api/auth/session', { cache: 'no-store' })
                     .then(res => res.json())
                     .then(result => {
-                        if (result.success && !result.exists) {
+                        if (!result.authenticated) {
                             sessionStorage.removeItem('glowbook_customer');
+                            localStorage.removeItem('glowbook_customer');
                             setState({ user: null, role: 'guest', isLoading: false });
+                        } else if (result.user) {
+                            const merged = { ...data, ...result.user };
+                            sessionStorage.setItem('glowbook_customer', JSON.stringify(merged));
+                            localStorage.setItem('glowbook_customer', JSON.stringify(merged));
                         }
                     })
                     .catch(() => {});
+            } catch {
+                sessionStorage.removeItem('glowbook_customer');
+                localStorage.removeItem('glowbook_customer');
+                setState({ user: null, role: 'guest', isLoading: false });
             }
         } else {
+            // Check if a valid HttpOnly cookie exists even if localStorage was cleared
+            try {
+                const res = await fetch('/api/auth/session', { cache: 'no-store' });
+                const result = await res.json();
+                if (result.authenticated && result.session) {
+                    if (result.session.role === 'admin') {
+                        const adminObj = {
+                            id: result.session.sub,
+                            email: result.session.email,
+                            role: 'admin',
+                        };
+                        sessionStorage.setItem('glowbook_admin', JSON.stringify(adminObj));
+                        setState({ user: adminObj, role: 'admin', isLoading: false });
+                        return;
+                    }
+                    if (result.session.role === 'customer' && result.user) {
+                        sessionStorage.setItem('glowbook_customer', JSON.stringify(result.user));
+                        localStorage.setItem('glowbook_customer', JSON.stringify(result.user));
+                        setState({ user: result.user, role: 'customer', isLoading: false });
+                        return;
+                    }
+                    if (result.session.role === 'salon_owner' && result.session.salonId) {
+                        const salonRes = await fetch(`/api/salons/get?id=${result.session.salonId}`, { cache: 'no-store' });
+                        const salonJson = await salonRes.json();
+                        if (salonJson.success && salonJson.salon) {
+                            const serialized = JSON.stringify(salonJson.salon);
+                            sessionStorage.setItem('glowbook_salon', serialized);
+                            localStorage.setItem('glowbook_salon', serialized);
+                            setState({ user: salonJson.salon, role: 'salon_owner', isLoading: false });
+                            return;
+                        }
+                    }
+                }
+            } catch {
+                // Ignore session probe errors when offline
+            }
             setState({ user: null, role: 'guest', isLoading: false });
         }
     }, []);
@@ -125,7 +219,6 @@ export function useAuth() {
     useEffect(() => {
         checkAuth();
 
-        // Listen for storage changes or custom events
         const handleUpdate = () => checkAuth();
         window.addEventListener('glowbook_update', handleUpdate);
         window.addEventListener('storage', handleUpdate);
@@ -141,12 +234,8 @@ export function useAuth() {
     };
 
     const logout = () => {
-        sessionStorage.removeItem('glowbook_admin');
-        sessionStorage.removeItem('glowbook_salon');
-        sessionStorage.removeItem('glowbook_customer');
-        localStorage.removeItem('glowbook_admin');
-        localStorage.removeItem('glowbook_salon');
-        localStorage.removeItem('glowbook_customer');
+        clearClientAuthStorage();
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
         window.dispatchEvent(new Event('glowbook_update'));
     };
 

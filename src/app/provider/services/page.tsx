@@ -317,11 +317,18 @@ export default function ServicesPage() {
             const salonId = parsed.id || parsed.salonId;
             if (salonId) {
                 try {
-                    await fetch('/api/salons/update', {
+                    const res = await fetch('/api/salons/update', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ id: salonId, products: updated })
                     });
+                    const resJson = await res.json();
+                    if (resJson.success && Array.isArray(resJson.products)) {
+                        setProducts(resJson.products);
+                        const synced = { ...parsed, products: resJson.products };
+                        localStorage.setItem('glowbook_salon', JSON.stringify(synced));
+                        sessionStorage.setItem('glowbook_salon', JSON.stringify(synced));
+                    }
                 } catch (err) {
                     console.error('Failed to sync ProNails kit to DB:', err);
                 }
@@ -383,11 +390,18 @@ export default function ServicesPage() {
             const salonId = parsed.id || parsed.salonId;
             if (salonId) {
                 try {
-                    await fetch('/api/salons/update', {
+                    const res = await fetch('/api/salons/update', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ id: salonId, products: updated })
                     });
+                    const resJson = await res.json();
+                    if (resJson.success && Array.isArray(resJson.products)) {
+                        setProducts(resJson.products);
+                        const synced = { ...parsed, products: resJson.products };
+                        localStorage.setItem('glowbook_salon', JSON.stringify(synced));
+                        sessionStorage.setItem('glowbook_salon', JSON.stringify(synced));
+                    }
                 } catch (err) {
                     console.error('Failed to sync products to DB:', err);
                 }

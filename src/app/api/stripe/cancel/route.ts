@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { prisma } from '@/lib/prisma';
 import { sendCancellationEmail } from '@/lib/email';
+import { requireSalonAccess } from '@/lib/session';
 
 export async function POST(req: Request) {
     try {
@@ -33,6 +34,9 @@ export async function POST(req: Request) {
         if (!salon) {
             return NextResponse.json({ error: 'Salong hittades inte' }, { status: 404 });
         }
+
+        const auth = await requireSalonAccess(salon.id, req);
+        if (auth.error) return auth.error;
 
         if (salon.stripe_subscription_id) {
             try {

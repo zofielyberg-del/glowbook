@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { emitAvailabilityUpdate } from '@/lib/realtime';
 import { slugifySalonName } from '@/lib/slug';
+import { requireAuth, requireSalonAccess } from '@/lib/session';
 
 const METADATA_AVAILABILITY_TYPES = new Set(['reviews', 'hidden_customers', 'settings', 'manual_customers', 'verification']);
 
@@ -41,12 +42,25 @@ export async function POST(req: Request) {
         let resolvedSlug: string | undefined;
 
         try {
-            // Find only by exact ID first; only allow slug lookup if `id` is not a UUID (legacy/draft IDs)
             const isUuid = typeof id === 'string' && id.length > 30;
             let existing = await prisma.salon.findUnique({ where: { id } });
             if (!existing && !isUuid && salonInfo.slug) {
                 existing = await prisma.salon.findUnique({ where: { slug: salonInfo.slug } });
             }
+
+            // Enforce server-side authorization
+            let callerSession;
+            if (existing) {
+                const auth = await requireSalonAccess(existing.id, req);
+                if (auth.error) return auth.error;
+                callerSession = auth.session;
+            } else {
+                const auth = await requireAuth(req);
+                if (auth.error) return auth.error;
+                callerSession = auth.session;
+            }
+
+            const isAdminCaller = callerSession.role === 'admin';
 
             // Preserve server-side metadata blocks (reviews, hidden_customers, settings) when calendar saves frames
             const existingAvail = Array.isArray(existing?.availability) ? (existing.availability as any[]) : [];
@@ -57,7 +71,6 @@ export async function POST(req: Request) {
                 const incomingTypes = new Set(incomingAvail.map((a: any) => a?.type).filter(Boolean));
                 const preservedMeta = existingAvail.filter((a: any) => {
                     if (!a || !METADATA_AVAILABILITY_TYPES.has(a.type)) return false;
-                    // If incoming has a newer block for this metadata type (or openingHoursSettings overrides settings), prefer incoming
                     if (a.type === 'settings' && salonInfo.openingHoursSettings) return false;
                     return !incomingTypes.has(a.type);
                 });
@@ -77,16 +90,11 @@ export async function POST(req: Request) {
                 finalAvailability = [...filteredAvail, mergedSettings];
             }
 
+            // Products are now persisted in the relational `salon_products` table.
+            // Strip legacy JSON product blocks whenever products are updated cleanly.
             if (salonInfo.products !== undefined && Array.isArray(salonInfo.products)) {
-                const currentAvail = Array.isArray(finalAvailability) ? finalAvailability : (Array.isArray(existing?.availability) ? existing.availability : []);
-                const filteredAvail = currentAvail.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
-                finalAvailability = [
-                    ...filteredAvail,
-                    {
-                        type: 'products',
-                        list: salonInfo.products
-                    }
-                ];
+                const currentAvail = Array.isArray(finalAvailability) ? finalAvailability : [];
+                finalAvailability = currentAvail.filter((a: any) => a && a.type !== 'products' && a.type !== 'addons');
             }
 
             if (salonInfo.verificationDocumentUrl) {
@@ -139,9 +147,16 @@ export async function POST(req: Request) {
                 availability: finalAvailability,
                 duration: salonInfo.duration !== undefined ? parseInt(String(salonInfo.duration), 10) : existing?.duration,
                 cancellation_window_hours: Number.isNaN(parsedCancelWindow) ? 24 : parsedCancelWindow,
-                is_verified: salonInfo.isVerified !== undefined ? salonInfo.isVerified : (existing ? existing.is_verified : false),
-                verification_requested: salonInfo.verification_requested !== undefined ? salonInfo.verification_requested : (existing ? existing.verification_requested : false),
-                verified_categories: salonInfo.verifiedCategories !== undefined ? salonInfo.verifiedCategories : (existing ? existing.verified_categories : []),
+                // Only admins can approve verification status & verified categories
+                is_verified: isAdminCaller && salonInfo.isVerified !== undefined
+                    ? Boolean(salonInfo.isVerified)
+                    : (existing ? existing.is_verified : false),
+                verification_requested: salonInfo.verification_requested !== undefined
+                    ? Boolean(salonInfo.verification_requested)
+                    : (existing ? existing.verification_requested : false),
+                verified_categories: isAdminCaller && salonInfo.verifiedCategories !== undefined
+                    ? salonInfo.verifiedCategories
+                    : (existing ? existing.verified_categories : []),
                 onboarding_progress: salonInfo.onboardingProgress !== undefined ? salonInfo.onboardingProgress : (existing ? existing.onboarding_progress : null),
                 stripe_account_id: salonInfo.stripe_account_id !== undefined ? salonInfo.stripe_account_id : (existing ? existing.stripe_account_id : null),
                 message_templates: salonInfo.messageTemplates || (existing ? existing.message_templates : null),
@@ -157,7 +172,7 @@ export async function POST(req: Request) {
                         : (existing ? (existing as any).custom_rewards : null)),
             };
 
-            const ownerId = existing ? existing.owner_id : null;
+            const ownerId = existing ? existing.owner_id : callerSession.sub;
             let savedOwnerId = ownerId;
 
             if (existing) {
@@ -172,6 +187,7 @@ export async function POST(req: Request) {
                     data: {
                         ...updateData,
                         id,
+                        owner_id: callerSession.sub !== 'env-admin' ? callerSession.sub : null,
                         subscription_status: salonInfo.subscription_status || 'pending_payment',
                     },
                 });
@@ -201,7 +217,7 @@ export async function POST(req: Request) {
                 });
             }
 
-            // 2. Sync Practitioners (preserve existing tier if omitted)
+            // 2. Sync Practitioners
             if (practitioners && Array.isArray(practitioners)) {
                 const tierStr = (salonInfo.tier || salonInfo.membership_tier || existing?.membership_tier || 'bas').toLowerCase();
                 let finalPractitioners = practitioners;
@@ -248,7 +264,7 @@ export async function POST(req: Request) {
                 }
             }
 
-            // 3. Sync Services (avoid deleting existing rows if an upsert failed, and return updated services)
+            // 3. Sync Services
             let updatedServices: any[] | undefined;
             if (services && Array.isArray(services)) {
                 const processedServiceIds: string[] = [];
@@ -302,6 +318,80 @@ export async function POST(req: Request) {
                 }
             }
 
+            // 4. Sync Products to relational SalonProduct table
+            let updatedProducts: any[] | undefined;
+            if (salonInfo.products !== undefined && Array.isArray(salonInfo.products)) {
+                const processedProductIds: string[] = [];
+                updatedProducts = [];
+                let hadProductError = false;
+
+                const isUuidFormat = (val: any) =>
+                    typeof val === 'string' &&
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+                for (const prod of salonInfo.products) {
+                    try {
+                        const prodId = isUuidFormat(prod.id) ? prod.id : undefined;
+                        const parsedPrice = parseFloat(String(prod.price ?? 0));
+                        const parsedStock = parseInt(String(prod.stock ?? 0), 10);
+
+                        const productData = {
+                            salon_id: realSalonId,
+                            name: String(prod.name || 'Produkt').trim(),
+                            brand: prod.brand ? String(prod.brand).trim() : null,
+                            category: prod.category ? String(prod.category).trim() : null,
+                            price: Number.isNaN(parsedPrice) ? 0 : Math.max(0, parsedPrice),
+                            stock: Number.isNaN(parsedStock) ? 0 : Math.max(0, parsedStock),
+                            description: prod.description ? String(prod.description) : null,
+                            recommendation: prod.recommendation ? String(prod.recommendation) : null,
+                            ingredients: prod.ingredients ? String(prod.ingredients) : null,
+                            image_url: (prod.image_url || prod.image) ? String(prod.image_url || prod.image) : null,
+                            product_url: (prod.product_url || prod.productUrl) ? String(prod.product_url || prod.productUrl) : null,
+                            is_active: prod.is_active !== false,
+                        };
+
+                        const upserted = prodId
+                            ? await prisma.salonProduct.upsert({
+                                where: { id: prodId },
+                                update: productData,
+                                create: { ...productData, id: prodId },
+                            })
+                            : await prisma.salonProduct.create({ data: productData });
+
+                        if (upserted?.id) {
+                            processedProductIds.push(upserted.id);
+                            updatedProducts.push({
+                                id: upserted.id,
+                                name: upserted.name,
+                                brand: upserted.brand || '',
+                                category: upserted.category || '',
+                                price: Number(upserted.price) || 0,
+                                stock: upserted.stock,
+                                description: upserted.description || '',
+                                recommendation: upserted.recommendation || '',
+                                ingredients: upserted.ingredients || '',
+                                image: upserted.image_url || '',
+                                image_url: upserted.image_url || '',
+                                productUrl: upserted.product_url || '',
+                                product_url: upserted.product_url || '',
+                            });
+                        }
+                    } catch (prodErr) {
+                        hadProductError = true;
+                        console.error('Error syncing product:', prodErr);
+                    }
+                }
+
+                if (!hadProductError) {
+                    await prisma.salonProduct.deleteMany({
+                        where: {
+                            salon_id: realSalonId,
+                            id: { notIn: processedProductIds },
+                        },
+                    });
+                }
+            }
+
             emitAvailabilityUpdate(realSalonId, { salonId: realSalonId });
 
             return NextResponse.json({
@@ -309,6 +399,7 @@ export async function POST(req: Request) {
                 salonId: realSalonId,
                 slug: resolvedSlug,
                 ...(updatedServices ? { services: updatedServices } : {}),
+                ...(updatedProducts ? { products: updatedProducts } : {}),
             });
         } catch (salonError: any) {
             console.error('Error syncing salon record:', salonError);

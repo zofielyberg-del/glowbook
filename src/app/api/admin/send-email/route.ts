@@ -2,11 +2,15 @@ import { NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { getHtmlWrapper } from '@/lib/email';
 import { prisma } from '@/lib/prisma';
+import { requireAdmin } from '@/lib/session';
 
 const resend = new Resend(process.env.RESEND_API_KEY || 're_mockKey1234567890');
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAdmin(request);
+    if (auth.error) return auth.error;
+
     const body = await request.json();
     const { to, subject, message } = body;
 
